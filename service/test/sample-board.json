@@ -1,0 +1,600 @@
+{
+ "version": 1,
+ "id": "dd285850-8ab4-435c-b1c2-c25e82d0ed00",
+ "revision": 20,
+ "nextTaskNumber": 11,
+ "columns": [
+  {
+   "id": "backlog",
+   "formerIds": [],
+   "name": "Backlog",
+   "tone": "muted",
+   "done": false,
+   "wipLimit": null
+  },
+  {
+   "id": "todo",
+   "formerIds": [],
+   "name": "To do",
+   "tone": "muted",
+   "done": false,
+   "wipLimit": null
+  },
+  {
+   "id": "in-progress",
+   "formerIds": [],
+   "name": "In progress",
+   "tone": "accent",
+   "done": false,
+   "wipLimit": 1
+  },
+  {
+   "id": "review",
+   "formerIds": [],
+   "name": "Review",
+   "tone": "warning",
+   "done": false,
+   "wipLimit": null
+  },
+  {
+   "id": "done",
+   "formerIds": [],
+   "name": "Done",
+   "tone": "success",
+   "done": true,
+   "wipLimit": null
+  }
+ ],
+ "tasks": [
+  {
+   "id": "T-1",
+   "title": "Collect ideas for the spring release",
+   "description": "Ask everyone.\n\n- **Search**\n- *Sharing*\n- `offline` mode",
+   "columnId": "backlog",
+   "priority": "none",
+   "labels": [],
+   "project": {
+    "id": "prj_745607a5-cdcb-4a4d-953d-0ad325989d13",
+    "name": "Website"
+   },
+   "assignee": null,
+   "dueDate": null,
+   "blockedBy": [],
+   "checklist": [],
+   "comments": [],
+   "activity": [
+    {
+     "at": "2026-12-27T23:05:33.893Z",
+     "actor": {
+      "kind": "user",
+      "name": "You"
+     },
+     "text": "created in Backlog"
+    }
+   ],
+   "createdBy": {
+    "kind": "user",
+    "name": "You"
+   },
+   "createdAt": "2026-12-27T23:05:33.893Z",
+   "updatedAt": "2026-12-27T23:05:33.893Z",
+   "completedAt": null,
+   "completedFrom": null,
+   "archivedAt": null
+  },
+  {
+   "id": "T-2",
+   "title": "Pick a name",
+   "description": "",
+   "columnId": "backlog",
+   "priority": "low",
+   "labels": [],
+   "project": null,
+   "assignee": null,
+   "dueDate": null,
+   "blockedBy": [],
+   "checklist": [],
+   "comments": [],
+   "activity": [
+    {
+     "at": "2026-12-27T23:05:33.938Z",
+     "actor": {
+      "kind": "user",
+      "name": "You"
+     },
+     "text": "created in Backlog"
+    }
+   ],
+   "createdBy": {
+    "kind": "user",
+    "name": "You"
+   },
+   "createdAt": "2026-12-27T23:05:33.938Z",
+   "updatedAt": "2026-12-27T23:05:33.938Z",
+   "completedAt": null,
+   "completedFrom": null,
+   "archivedAt": null
+  },
+  {
+   "id": "T-3",
+   "title": "Fix the login redirect",
+   "description": "",
+   "columnId": "todo",
+   "priority": "urgent",
+   "labels": [
+    "bug",
+    "auth"
+   ],
+   "project": {
+    "id": "prj_745607a5-cdcb-4a4d-953d-0ad325989d13",
+    "name": "Website"
+   },
+   "assignee": {
+    "kind": "user",
+    "name": "You"
+   },
+   "dueDate": "2026-12-20",
+   "blockedBy": [],
+   "checklist": [
+    {
+     "id": "73ad21d5-6758-4d37-9f1e-7a491f2126bd",
+     "text": "Reproduce",
+     "done": true
+    },
+    {
+     "id": "52e51f40-d269-415e-9848-61235b3bdf41",
+     "text": "Write a test",
+     "done": false
+    },
+    {
+     "id": "81b6ba88-b8bf-4137-b946-390c4ce533d0",
+     "text": "Fix",
+     "done": false
+    },
+    {
+     "id": "9bbf65fb-7586-4396-82b8-1d165012c5e9",
+     "text": "Release",
+     "done": false
+    }
+   ],
+   "comments": [],
+   "activity": [
+    {
+     "at": "2026-12-27T23:05:33.982Z",
+     "actor": {
+      "kind": "user",
+      "name": "You"
+     },
+     "text": "created in To do"
+    },
+    {
+     "at": "2026-12-27T23:05:34.550Z",
+     "actor": {
+      "kind": "agent",
+      "agentId": "terminal:Claude sample",
+      "provider": "claude",
+      "name": "Claude sample"
+     },
+     "text": "checked \"Reproduce\""
+    },
+    {
+     "at": "2026-12-27T23:05:34.550Z",
+     "actor": {
+      "kind": "agent",
+      "agentId": "terminal:Claude sample",
+      "provider": "claude",
+      "name": "Claude sample"
+     },
+     "text": "added \"Release\""
+    }
+   ],
+   "createdBy": {
+    "kind": "user",
+    "name": "You"
+   },
+   "createdAt": "2026-12-27T23:05:33.982Z",
+   "updatedAt": "2026-12-27T23:05:34.550Z",
+   "completedAt": null,
+   "completedFrom": null,
+   "archivedAt": null
+  },
+  {
+   "id": "T-4",
+   "title": "A very long title that has to wrap over several lines in a narrow column, because agents like to write whole sentences here",
+   "description": "",
+   "columnId": "todo",
+   "priority": "high",
+   "labels": [
+    "layout"
+   ],
+   "project": null,
+   "assignee": null,
+   "dueDate": null,
+   "blockedBy": [],
+   "checklist": [],
+   "comments": [],
+   "activity": [
+    {
+     "at": "2026-12-27T23:05:34.028Z",
+     "actor": {
+      "kind": "agent",
+      "agentId": "terminal:Claude sample",
+      "provider": "claude",
+      "name": "Claude sample"
+     },
+     "text": "created in To do"
+    }
+   ],
+   "createdBy": {
+    "kind": "agent",
+    "agentId": "terminal:Claude sample",
+    "provider": "claude",
+    "name": "Claude sample"
+   },
+   "createdAt": "2026-12-27T23:05:34.028Z",
+   "updatedAt": "2026-12-27T23:05:34.028Z",
+   "completedAt": null,
+   "completedFrom": null,
+   "archivedAt": null
+  },
+  {
+   "id": "T-5",
+   "title": "<b>Markup</b> & <img src=x> in a title must show as typed",
+   "description": "<script>alert(1)</script> ![remote](https://example.com/x.png) [link](https://example.com)",
+   "columnId": "todo",
+   "priority": "medium",
+   "labels": [
+    "<i>label</i>"
+   ],
+   "project": null,
+   "assignee": null,
+   "dueDate": null,
+   "blockedBy": [],
+   "checklist": [],
+   "comments": [],
+   "activity": [
+    {
+     "at": "2026-12-27T23:05:34.078Z",
+     "actor": {
+      "kind": "agent",
+      "agentId": "terminal:Claude sample",
+      "provider": "claude",
+      "name": "Claude sample"
+     },
+     "text": "created in To do"
+    }
+   ],
+   "createdBy": {
+    "kind": "agent",
+    "agentId": "terminal:Claude sample",
+    "provider": "claude",
+    "name": "Claude sample"
+   },
+   "createdAt": "2026-12-27T23:05:34.078Z",
+   "updatedAt": "2026-12-27T23:05:34.078Z",
+   "completedAt": null,
+   "completedFrom": null,
+   "archivedAt": null
+  },
+  {
+   "id": "T-6",
+   "title": "Offline mode",
+   "description": "",
+   "columnId": "in-progress",
+   "priority": "high",
+   "labels": [],
+   "project": {
+    "id": "prj_554cc94c-501e-4514-b89f-19167f1cc7f2",
+    "name": "Mobile app"
+   },
+   "assignee": {
+    "kind": "agent",
+    "agentId": "terminal:Claude sample",
+    "provider": "claude",
+    "name": "Claude sample"
+   },
+   "dueDate": "2099-01-01",
+   "blockedBy": [
+    "T-3"
+   ],
+   "checklist": [],
+   "comments": [
+    {
+     "id": "92028475-cbbf-4ba9-951a-a0400e17f6b1",
+     "author": {
+      "kind": "agent",
+      "agentId": "terminal:Claude sample",
+      "provider": "claude",
+      "name": "Claude sample"
+     },
+     "body": "Sync works. The conflict view is **next**.",
+     "at": "2026-12-27T23:05:34.412Z"
+    },
+    {
+     "id": "f4bc3b43-22b1-4969-9642-58127a5ce7f0",
+     "author": {
+      "kind": "user",
+      "name": "You"
+     },
+     "body": "Looks good so far",
+     "at": "2026-12-27T23:05:34.458Z"
+    }
+   ],
+   "activity": [
+    {
+     "at": "2026-12-27T23:05:34.124Z",
+     "actor": {
+      "kind": "agent",
+      "agentId": "terminal:Claude sample",
+      "provider": "claude",
+      "name": "Claude sample"
+     },
+     "text": "created in In progress"
+    }
+   ],
+   "createdBy": {
+    "kind": "agent",
+    "agentId": "terminal:Claude sample",
+    "provider": "claude",
+    "name": "Claude sample"
+   },
+   "createdAt": "2026-12-27T23:05:34.124Z",
+   "updatedAt": "2026-12-27T23:05:34.458Z",
+   "completedAt": null,
+   "completedFrom": null,
+   "archivedAt": null
+  },
+  {
+   "id": "T-7",
+   "title": "Dark theme",
+   "description": "",
+   "columnId": "in-progress",
+   "priority": "medium",
+   "labels": [],
+   "project": {
+    "id": "prj_554cc94c-501e-4514-b89f-19167f1cc7f2",
+    "name": "Mobile app"
+   },
+   "assignee": {
+    "kind": "agent",
+    "agentId": "terminal:Codex 1",
+    "name": "Codex 1"
+   },
+   "dueDate": null,
+   "blockedBy": [],
+   "checklist": [],
+   "comments": [],
+   "activity": [
+    {
+     "at": "2026-12-27T23:05:34.184Z",
+     "actor": {
+      "kind": "agent",
+      "agentId": "terminal:Claude sample",
+      "provider": "claude",
+      "name": "Claude sample"
+     },
+     "text": "created in In progress"
+    }
+   ],
+   "createdBy": {
+    "kind": "agent",
+    "agentId": "terminal:Claude sample",
+    "provider": "claude",
+    "name": "Claude sample"
+   },
+   "createdAt": "2026-12-27T23:05:34.184Z",
+   "updatedAt": "2026-12-27T23:05:34.184Z",
+   "completedAt": null,
+   "completedFrom": null,
+   "archivedAt": null
+  },
+  {
+   "id": "T-8",
+   "title": "Review the search index",
+   "description": "",
+   "columnId": "review",
+   "priority": "medium",
+   "labels": [],
+   "project": {
+    "id": "prj_745607a5-cdcb-4a4d-953d-0ad325989d13",
+    "name": "Website"
+   },
+   "assignee": {
+    "kind": "agent",
+    "agentId": "terminal:Claude sample",
+    "provider": "claude",
+    "name": "Claude sample"
+   },
+   "dueDate": null,
+   "blockedBy": [],
+   "checklist": [],
+   "comments": [],
+   "activity": [
+    {
+     "at": "2026-12-27T23:05:34.229Z",
+     "actor": {
+      "kind": "agent",
+      "agentId": "terminal:Claude sample",
+      "provider": "claude",
+      "name": "Claude sample"
+     },
+     "text": "created in Review"
+    }
+   ],
+   "createdBy": {
+    "kind": "agent",
+    "agentId": "terminal:Claude sample",
+    "provider": "claude",
+    "name": "Claude sample"
+   },
+   "createdAt": "2026-12-27T23:05:34.229Z",
+   "updatedAt": "2026-12-27T23:05:34.229Z",
+   "completedAt": null,
+   "completedFrom": null,
+   "archivedAt": null
+  },
+  {
+   "id": "T-9",
+   "title": "Set up the repository",
+   "description": "",
+   "columnId": "done",
+   "priority": "none",
+   "labels": [],
+   "project": {
+    "id": "prj_745607a5-cdcb-4a4d-953d-0ad325989d13",
+    "name": "Website"
+   },
+   "assignee": null,
+   "dueDate": null,
+   "blockedBy": [],
+   "checklist": [],
+   "comments": [],
+   "activity": [
+    {
+     "at": "2026-12-27T23:05:34.276Z",
+     "actor": {
+      "kind": "agent",
+      "agentId": "terminal:Claude sample",
+      "provider": "claude",
+      "name": "Claude sample"
+     },
+     "text": "created in Done"
+    }
+   ],
+   "createdBy": {
+    "kind": "agent",
+    "agentId": "terminal:Claude sample",
+    "provider": "claude",
+    "name": "Claude sample"
+   },
+   "createdAt": "2026-12-27T23:05:34.276Z",
+   "updatedAt": "2026-12-27T23:05:34.276Z",
+   "completedAt": "2026-12-27T23:05:34.276Z",
+   "completedFrom": null,
+   "archivedAt": null
+  },
+  {
+   "id": "T-10",
+   "title": "Old experiment",
+   "description": "",
+   "columnId": "done",
+   "priority": "none",
+   "labels": [],
+   "project": null,
+   "assignee": null,
+   "dueDate": null,
+   "blockedBy": [],
+   "checklist": [],
+   "comments": [],
+   "activity": [
+    {
+     "at": "2026-12-27T23:05:34.323Z",
+     "actor": {
+      "kind": "user",
+      "name": "You"
+     },
+     "text": "created in Done"
+    },
+    {
+     "at": "2026-12-27T23:05:34.365Z",
+     "actor": {
+      "kind": "agent",
+      "agentId": "terminal:Claude sample",
+      "provider": "claude",
+      "name": "Claude sample"
+     },
+     "text": "archived"
+    }
+   ],
+   "createdBy": {
+    "kind": "user",
+    "name": "You"
+   },
+   "createdAt": "2026-12-27T23:05:34.323Z",
+   "updatedAt": "2026-12-27T23:05:34.365Z",
+   "completedAt": "2026-12-27T23:05:34.323Z",
+   "completedFrom": null,
+   "archivedAt": "2026-12-27T23:05:34.365Z"
+  }
+ ],
+ "retiredColumnIds": [],
+ "priorities": [
+  {
+   "id": "urgent",
+   "formerIds": [],
+   "name": "Urgent",
+   "tone": "danger"
+  },
+  {
+   "id": "high",
+   "formerIds": [],
+   "name": "High",
+   "tone": "warning"
+  },
+  {
+   "id": "medium",
+   "formerIds": [],
+   "name": "Medium",
+   "tone": "accent"
+  },
+  {
+   "id": "low",
+   "formerIds": [],
+   "name": "Low",
+   "tone": "muted"
+  }
+ ],
+ "retiredPriorityIds": [],
+ "projects": [
+  {
+   "id": "prj_745607a5-cdcb-4a4d-953d-0ad325989d13",
+   "name": "Website",
+   "path": "/home/sample/website"
+  },
+  {
+   "id": "prj_554cc94c-501e-4514-b89f-19167f1cc7f2",
+   "name": "Mobile app",
+   "path": null
+  }
+ ],
+ "notes": [
+  {
+   "id": "N-1",
+   "title": "Meeting",
+   "body": "Ship on Friday\nCall Ana",
+   "createdBy": {
+    "kind": "user",
+    "name": "You"
+   },
+   "createdAt": "2026-12-27T23:05:34.640Z",
+   "updatedBy": {
+    "kind": "user",
+    "name": "You"
+   },
+   "updatedAt": "2026-12-27T23:05:34.640Z"
+  },
+  {
+   "id": "N-2",
+   "title": "",
+   "body": "A note without a title",
+   "createdBy": {
+    "kind": "agent",
+    "agentId": "terminal:Claude sample",
+    "provider": "claude",
+    "name": "Claude sample"
+   },
+   "createdAt": "2026-12-27T23:05:34.685Z",
+   "updatedBy": {
+    "kind": "agent",
+    "agentId": "terminal:Claude sample",
+    "provider": "claude",
+    "name": "Claude sample"
+   },
+   "updatedAt": "2026-12-27T23:05:34.685Z"
+  }
+ ],
+ "nextNoteNumber": 3,
+ "applied": [],
+ "forgotten": 0,
+ "notice": null
+}

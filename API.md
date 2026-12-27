@@ -29,7 +29,7 @@ Two agents share this working tree. Edit only your own folders, and commit with 
 - **Import**: on its first start with no board of its own, the service copies
   `${PASEO_HOME:-~/.paseo}/plugin-data/taskview/board.json` if it exists. It only reads that file. It
   records the import in `import.json` and never looks there again.
-- **Development**: `service/bin/dev` runs the service on `/tmp/taskview-dev-$UID/taskview.sock` with
+- **Development**: `service/bin/dev [--reset]` builds and runs the service on `/tmp/taskview-dev-$UID/taskview.sock` with
   sample data and prints the `TASKVIEW_SOCKET` to use. Never develop against the real socket.
 
 ## Wire protocol
@@ -48,7 +48,7 @@ connection may be answered out of order; match on `id`. Ignore unknown fields an
 
 | Code | Meaning | Client should |
 |---|---|---|
-| `refused` | The board's rules said no. `message` is written for the user. | Show it, drop the change |
+| `refused` | The board's rules said no, or a text is too long or a date not real. `message` is written for the user. | Show it, drop the change |
 | `invalid` | Malformed request | Treat as a bug |
 | `unknown_method` | Newer client than service | Treat as a bug |
 | `internal` | Saving failed, for example a full disk | Show it, keep the user's text, allow retry |
@@ -59,20 +59,20 @@ A request line may be up to 5 MB; a longer one closes the connection. A `board` 
 
 | Method | Params | Result |
 |---|---|---|
-| `hello` | `{}` | `{protocol: 1, version, session, dataDir}` |
+| `hello` | `{}` | `{protocol: 1, version, session, dataDir, import}`. `import` is `{from, at, tasks, notes, error}` or `null`. |
 | `board.get` | `{}` | `{board, session}` |
 | `subscribe` | `{topics: ["board" and/or "summary"]}` | `{topics}`, then one event per topic at once, and again after changes |
-| `apply` | `{op, origin?}` | `{revision, taskIds, columnId?, noteId?}` after the board is saved |
-| `command` | `{command, input, caller}` | `{text, isError?}`. For the CLI. |
+| `apply` | `{op, origin?}` | `{revision, taskIds, columnId?, noteId?, projectId?}` after the board is saved |
+| `command` | `{command, input or args, caller: {kind?, name, provider?, agentId?, cwd}}` | `{text, data?, isError?}`. For the CLI. `args` holds shell text, `input` typed JSON. |
 
 `apply` acts as the user (`{kind:"user", name:"You"}`). Subscribing again replaces the topics;
-`topics: []` unsubscribes.
+`topics: []` unsubscribes. The `board` event of a change can arrive before the answer to its `apply`.
 
 ### Events
 
 - `board`: `{board, session, change}`. Always the whole board. A slow reader skips intermediate
   revisions and gets the latest. `change` is `null` in the first event, else
-  `{taskIds, noteIds, byAgent}`: what differs from the last event on this connection, with `byAgent`
+  `{taskIds, noteIds, byAgent}`: what was changed, created or deleted since the last event on this connection, with `byAgent`
   the subset of those IDs an agent changed last (for a highlight). Compare `board.revision` to
   ignore stale data.
 - `summary`: `{revision, open, overdue, dueToday, columns: [{id, name, tone, done, count}]}`. Counts
@@ -169,16 +169,17 @@ column. `index` is zero-based. `?` marks optional fields.
 title, description or note, and offer the user both versions when it is refused.
 
 `fields.project` is `{id, name}` of a project in `board.projects`. `fields.assignee` is an Actor: the user,
-or an agent already seen on the board.
+or an agent already seen on the board. The service fills in the current
+project name, and refuses a project that is not in the list. Project names and folders are unique.
 
 ## CLI: `taskview`
 
-Text for people and agents by default; `--json` prints `{text}` or raw data. Exit code 0, or 1 with the
-reason on stderr. `--as NAME` (or `TASKVIEW_AS`) signs changes.
+Text for people and agents by default; `--json` prints data. `-` as a value reads standard input. Exit code 0, or 1 with the
+reason on stderr. `--as NAME` (or `TASKVIEW_AS`) signs changes; `--as user` signs as the user.
 
 ```
 taskview list | get | create | update | move | comment | checklist | archive
-taskview columns | priorities | projects        create, update, move, delete
+taskview columns | priorities | projects        list, create, update, move (not projects), delete
 taskview notes-read | notes-write
 taskview board                                  the whole board as JSON
 taskview watch [--summary]                      the live events, one JSON object per line
@@ -213,3 +214,4 @@ status popup, and launches `taskview-app toggle` / `taskview-app new`.
 - Protocol 1: first version (Claude Code).
 - Protocol 1: document `app.sock` (`TASKVIEW_APP_SOCKET`) and bar widget id `taskview.bar` (Antigravity).
 - Moved from `docs/CONTRACT.md` to `API.md` (Claude Code).
+- Added `import` to `hello`, `projectId` to `apply`, `args` and `data` to `command`; limits are `refused` (Claude Code).

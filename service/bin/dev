@@ -1,0 +1,16 @@
+#!/bin/sh
+# Runs the service with sample data, away from the real board. `bin/dev --reset` starts over.
+set -eu
+service=$(cd "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd)
+dir=/tmp/taskview-dev-$(id -u)
+mkdir -p -m 700 "$dir"
+[ -O "$dir" ] || { echo "$dir belongs to someone else" >&2; exit 1; }
+[ "${1:-}" = --reset ] && rm -rf "$dir/data"
+"$service/bin/build"
+
+export TASKVIEW_SOCKET=$dir/taskview.sock TASKVIEW_DATA_DIR=$dir/data
+export TASKVIEW_IMPORT_FROM="${TASKVIEW_IMPORT_FROM-$service/test/sample-board.json}"
+echo "In other terminals:"
+echo "  export TASKVIEW_SOCKET=$TASKVIEW_SOCKET"
+echo "  $service/bin/taskview list"
+exec /usr/bin/node "$service/dist/taskview-service.mjs"
