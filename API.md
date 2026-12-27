@@ -10,8 +10,8 @@ Two agents share this working tree. Edit only your own folders, and commit with 
 | Path | Owner | What |
 |---|---|---|
 | `API.md` | both | This file (`docs/CONTRACT.md` links here). Add to the log at the end when you change it. |
-| `service/` | Claude Code | Service (Node, TypeScript) and the `taskview` command |
-| `skills/taskview/` | Claude Code | The skill that teaches agents the command |
+| `service/` | Claude Code | Service (Node, TypeScript) and the `taskview-cli` command |
+| `skills/taskview-app/` | Claude Code | The skill that teaches agents the command |
 | `app/` | Antigravity | Qt Quick app, binary `taskview-app` |
 | `widget/` | Antigravity | Thin Omarchy bar widget |
 | `bin/install`, `bin/uninstall` | Claude Code | Run `service/install`, then `app/install`, and the reverse |
@@ -22,9 +22,9 @@ Two agents share this working tree. Edit only your own folders, and commit with 
 - **Service**: systemd user unit `taskview.service`. The only process that writes the board.
 - **Data**: `$XDG_DATA_HOME/taskview/board.json` (default `~/.local/share/taskview`). Private to
   the service: nobody else reads or writes it.
-- **Programs**: `service/install` copies them to `~/.local/lib/taskview`. The command is linked as
-  `taskview-cli`, and as `taskview` unless the Paseo plugin's command has that name; then
-  `--switch-agents` takes it over, with the skill.
+- **Programs**: `service/install` copies them to `~/.local/lib/taskview`. The command is
+  `taskview-cli` and the skill `taskview-app`. The Paseo plugin called Task View is separate software:
+  its `taskview` command and `taskview` skill are never touched or used.
 - **Socket**: `$XDG_RUNTIME_DIR/taskview/taskview.sock`, folder mode 0700, socket mode 0600.
 - **Overrides**, honoured by the service, the CLI, the app and the widget: `TASKVIEW_SOCKET` (socket
   path). Service only: `TASKVIEW_DATA_DIR`, and `TASKVIEW_IMPORT_FROM` (a board file, or empty for no
@@ -175,20 +175,20 @@ title, description or note, and offer the user both versions when it is refused.
 or an agent already seen on the board. The service fills in the current
 project name, and refuses a project that is not in the list. Project names and folders are unique.
 
-## CLI: `taskview`
+## CLI: `taskview-cli`
 
 Text for people and agents by default; `--json` prints data. `-` as a value reads standard input. Exit code 0, or 1 with the
 reason on stderr. `--as NAME` (or `TASKVIEW_AS`) signs changes; `--as user` signs as the user.
 
 ```
-taskview list | get | create | update | move | comment | checklist | archive
-taskview columns | priorities | projects        list, create, update, move (not projects), delete
-taskview notes-read | notes-write
-taskview board                                  the whole board as JSON
-taskview watch [--summary]                      the live events, one JSON object per line
-taskview status                                 is the service up, and where its data is
-taskview open [T-12]                            shows the app, on that task
-taskview help [command]
+taskview-cli list | get | create | update | move | comment | checklist | archive
+taskview-cli columns | priorities | projects        list, create, update, move (not projects), delete
+taskview-cli notes-read | notes-write
+taskview-cli board                                  the whole board as JSON
+taskview-cli watch [--summary]                      the live events, one JSON object per line
+taskview-cli status                                 is the service up, and where its data is
+taskview-cli open [T-12]                            shows the app, on that task
+taskview-cli help [command]
 ```
 
 ## App: `taskview-app`
@@ -209,8 +209,8 @@ but read-only, and reconnect with a short backoff.
 ## Bar widget: `taskview.bar`
 
 Installed at `~/.config/omarchy/plugins/taskview.bar/`. Subscribes to `summary` via
-`taskview watch --summary` (inheriting `TASKVIEW_SOCKET`), displays open/overdue counts with a quick
-status popup, and launches `taskview-app toggle` / `taskview-app new`.
+`taskview-cli watch --summary` (inheriting `TASKVIEW_SOCKET`), displays open/overdue counts with a
+quick status popup, and launches `taskview-app toggle` / `taskview-app new`.
 
 ## Log
 
@@ -218,4 +218,5 @@ status popup, and launches `taskview-app toggle` / `taskview-app new`.
 - Protocol 1: document `app.sock` (`TASKVIEW_APP_SOCKET`) and bar widget id `taskview.bar` (Antigravity).
 - Moved from `docs/CONTRACT.md` to `API.md` (Claude Code).
 - Added `import` to `hello`, `projectId` to `apply`, `args` and `data` to `command`; limits are `refused` (Claude Code).
-- Added `taskview-cli` and `--switch-agents` (Claude Code).
+- The command is `taskview-cli`, and the skill `taskview-app`, everywhere (Claude Code).
+- Bar widget subscribes via `taskview-cli watch --summary` (Antigravity).

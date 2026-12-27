@@ -7,28 +7,28 @@ import { isNotRunning, request, watch } from "./client";
 import { socketPath } from "./paths";
 import { VERSION } from "./version";
 
-const USAGE = `taskview: read and change the Task View board
+const USAGE = `taskview-cli: read and change the Task View board
 
-  taskview list [--column todo] [--project name] [--assignee me|unassigned|name] [--query text]
-  taskview get T-12 [T-13 ...]
-  taskview create "Title" [--column todo] [--priority high] [--project name] [--description "..."]
-  taskview update T-12 [--assignee me] [--priority high] [--title "..."]
-  taskview move T-12 [T-13 ...] in-progress [--position top]
-  taskview comment T-12 "what was done"
-  taskview checklist T-12 [--check ITEM_ID] [--add "text"]
-  taskview archive T-12 [T-13 ...] archive|restore|delete
-  taskview columns | priorities | projects    list; or create, update, move, delete
-  taskview notes-read [N-1 ...]
-  taskview notes-write create --title "..." --body "..."
+  taskview-cli list [--column todo] [--project name] [--assignee me|unassigned|name] [--query text]
+  taskview-cli get T-12 [T-13 ...]
+  taskview-cli create "Title" [--column todo] [--priority high] [--project name] [--description "..."]
+  taskview-cli update T-12 [--assignee me] [--priority high] [--title "..."]
+  taskview-cli move T-12 [T-13 ...] in-progress [--position top]
+  taskview-cli comment T-12 "what was done"
+  taskview-cli checklist T-12 [--check ITEM_ID] [--add "text"]
+  taskview-cli archive T-12 [T-13 ...] archive|restore|delete
+  taskview-cli columns | priorities | projects    list; or create, update, move, delete
+  taskview-cli notes-read [N-1 ...]
+  taskview-cli notes-write create --title "..." --body "..."
 
-  taskview board              the whole board as JSON
-  taskview watch [--summary]  live events, one JSON object per line
-  taskview status             whether the service runs, and where its data is
-  taskview open [T-12]        shows the app, on that task
-  taskview help <command>     every option of a command
+  taskview-cli board              the whole board as JSON
+  taskview-cli watch [--summary]  live events, one JSON object per line
+  taskview-cli status             whether the service runs, and where its data is
+  taskview-cli open [T-12]        shows the app, on that task
+  taskview-cli help <command>     every option of a command
 
-A value of "-" is read from standard input:  taskview comment T-12 - < report.md
-Options also go as one JSON object:          taskview create '{"tasks":[{"title":"..."}]}'
+A value of "-" is read from standard input:  taskview-cli comment T-12 - < report.md
+Options also go as one JSON object:          taskview-cli create '{"tasks":[{"title":"..."}]}'
 --json prints data for programs. --as "Name" signs the change (default: TASKVIEW_AS, or this
 terminal); --as user signs it as you.`;
 
@@ -102,7 +102,7 @@ function positional(command: string, words: readonly string[]): Record<string, s
   if (first === undefined) return {};
   const only = (options: Record<string, string>) => {
     if (rest.length > 0) {
-      throw new UsageError(`Unexpected "${rest[0]}". Put text with spaces in quotes. See: taskview help ${command}`);
+      throw new UsageError(`Unexpected "${rest[0]}". Put text with spaces in quotes. See: taskview-cli help ${command}`);
     }
     return options;
   };
@@ -111,11 +111,11 @@ function positional(command: string, words: readonly string[]): Record<string, s
     case "notes-read":
       return { ids: [...words] };
     case "move":
-      if (words.length < 2) throw new UsageError("Usage: taskview move T-12 [T-13 ...] <column>");
+      if (words.length < 2) throw new UsageError("Usage: taskview-cli move T-12 [T-13 ...] <column>");
       return { ids: words.slice(0, -1), column: words.at(-1)! };
     case "archive":
       if (words.length < 2) {
-        throw new UsageError("Usage: taskview archive T-12 archive|restore|delete");
+        throw new UsageError("Usage: taskview-cli archive T-12 archive|restore|delete");
       }
       return { ids: words.slice(0, -1), action: words.at(-1)! };
     case "comment":
@@ -131,7 +131,7 @@ function positional(command: string, words: readonly string[]): Record<string, s
     case "notes-write":
       return only({ action: first });
     default:
-      throw new UsageError(`Unexpected "${first}". See: taskview help ${command}`);
+      throw new UsageError(`Unexpected "${first}". See: taskview-cli help ${command}`);
   }
 }
 
@@ -145,13 +145,10 @@ function caller(as: string | undefined) {
     env.TASKVIEW_PROVIDER ||
     (env.CLAUDECODE ? "claude" : env.CODEX_THREAD_ID ? "codex" : undefined);
   const label = provider ? `${provider[0]!.toUpperCase()}${provider.slice(1)}` : "Terminal";
-  const terminal = env.PASEO_TERMINAL_ID?.slice(0, 4);
   return {
     kind: "agent",
-    name: signed || (terminal ? `${label} ${terminal}` : label),
+    name: signed || label,
     provider,
-    // A signature names someone else than the agent this runs in.
-    agentId: signed ? undefined : env.PASEO_AGENT_ID || undefined,
     cwd,
   };
 }
@@ -260,7 +257,7 @@ async function ask(
   return 0;
 }
 
-// `taskview list | head` closes the pipe early, which is no failure.
+// `taskview-cli list | head` closes the pipe early, which is no failure.
 process.stdout.on("error", (error: NodeJS.ErrnoException) => {
   process.exit(error.code === "EPIPE" ? 0 : 1);
 });

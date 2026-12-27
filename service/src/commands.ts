@@ -84,7 +84,7 @@ const labelSchema = z.string().trim().min(1).max(LIMITS.label);
 const checklistTextSchema = z.string().trim().min(1).max(LIMITS.checklistText);
 const priorityInput = z
   .string()
-  .describe(`Priority id or name as listed by "taskview list", or "${NO_PRIORITY}".`);
+  .describe(`Priority id or name as listed by "taskview-cli list", or "${NO_PRIORITY}".`);
 const priorityNameSchema = z.string().trim().min(1).max(LIMITS.priorityName);
 const columnNameSchema = z.string().trim().min(1).max(LIMITS.columnName);
 
@@ -229,7 +229,7 @@ function matchProject(board: Board, value: string): BoardProject {
     const ids = matches.map((project) => project.id).join(", ");
     throw new BoardError(`Project "${value}" matches multiple projects: ${ids}. Use a project id.`);
   }
-  const add = `Add it with: taskview projects create --name "${trimmed}"`;
+  const add = `Add it with: taskview-cli projects create --name "${trimmed}"`;
   if (board.projects.length === 0) throw new BoardError(`Project "${value}" not found. ${add}`);
   const known = board.projects.map((project) => project.name).join(", ");
   throw new BoardError(`Project "${value}" not found. Projects: ${known}. ${add}`);
@@ -952,7 +952,7 @@ export function createCommands(store: BoardStore): Command[] {
     name: "priorities",
     title: "Manage board priorities",
     description:
-      "Create, update, reorder, or delete the priorities tasks can have. To set a task's priority, use taskview update.",
+      "Create, update, reorder, or delete the priorities tasks can have. To set a task's priority, use taskview-cli update.",
     input: z.object({
       action: z.enum(["list", "create", "update", "move", "delete"]).default("list").describe("Priority operation."),
       priority: z
@@ -1126,7 +1126,7 @@ export function createCommands(store: BoardStore): Command[] {
         .string()
         .optional()
         .describe(
-          'The "Updated" time from "taskview notes-read". Required to replace the text of a note.',
+          'The "Updated" time from "taskview-cli notes-read". Required to replace the text of a note.',
         ),
     }),
     async execute(input, caller) {

@@ -59,35 +59,31 @@ const command = (name: string, ...args: string[]) =>
 
 it("installs, updates without losing the board, and uninstalls without deleting it", async () => {
   expect((await script("install")).stdout).toContain("is running");
-  await command("taskview", "create", "Kept");
+  await command("taskview-cli", "create", "Kept");
   await script("install");
-  expect((await command("taskview", "list")).stdout).toContain("Kept");
+  expect((await command("taskview-cli", "list")).stdout).toContain("Kept");
   for (const agent of [".claude", ".agents"]) {
-    const skill = path.join(home, agent, "skills/taskview/SKILL.md");
-    expect(await fs.readFile(skill, "utf8")).toContain("name: taskview");
+    const skill = path.join(home, agent, "skills/taskview-app/SKILL.md");
+    expect(await fs.readFile(skill, "utf8")).toContain("name: taskview-app");
   }
   await script("uninstall");
-  await expect(fs.lstat(path.join(home, ".local/bin/taskview"))).rejects.toThrow();
-  await expect(fs.lstat(path.join(home, ".claude/skills/taskview"))).rejects.toThrow();
+  await expect(fs.lstat(path.join(home, ".local/bin/taskview-cli"))).rejects.toThrow();
+  await expect(fs.lstat(path.join(home, ".claude/skills/taskview-app"))).rejects.toThrow();
   expect(await fs.readFile(path.join(home, "data/board.json"), "utf8")).toContain("Kept");
 }, 20_000);
 
-it("takes the plugin's command and skill only when told to", async () => {
+it("never touches the command and skill of the Paseo plugin", async () => {
   const plugin = path.join(home, "plugin");
-  await fs.mkdir(path.join(home, ".local/bin"), { recursive: true });
-  await fs.mkdir(path.join(home, ".claude/skills"), { recursive: true });
+  const links = [".local/bin/taskview", ".claude/skills/taskview", ".agents/skills/taskview"];
   await fs.mkdir(plugin);
-  const link = path.join(home, ".local/bin/taskview");
-  await fs.symlink(plugin, link);
-  await fs.symlink(plugin, path.join(home, ".claude/skills/taskview"));
-
-  expect((await script("install")).stdout).toContain("--switch-agents");
-  expect(await fs.readlink(link)).toBe(plugin);
+  for (const link of links) {
+    await fs.mkdir(path.join(home, path.dirname(link)), { recursive: true });
+    await fs.symlink(plugin, path.join(home, link));
+  }
+  await script("install");
   expect((await command("taskview-cli", "status")).stdout).toContain("is running");
-  await script("install", ["--switch-agents"]);
-  expect(await fs.readlink(link)).toContain(".local/lib/taskview");
-  expect(await fs.readlink(path.join(home, ".claude/skills/taskview"))).toContain(".local/lib");
-  expect((await fs.stat(plugin)).isDirectory()).toBe(true);
+  await script("uninstall");
+  for (const link of links) expect(await fs.readlink(path.join(home, link))).toBe(plugin);
 }, 20_000);
 
 it("says so when the service does not start", async () => {

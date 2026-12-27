@@ -111,7 +111,7 @@ it("explains mistakes and exits with 1", async () => {
 });
 
 it("helps with and without a command", async () => {
-  expect((await run([])).out).toContain("taskview list");
+  expect((await run([])).out).toContain("taskview-cli list");
   expect((await run(["help", "create"])).out).toContain("--due-date TEXT");
   expect((await run(["move", "--help"])).out).toContain("--before-id");
   expect((await run(["help", "nope"])).code).toBe(1);

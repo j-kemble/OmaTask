@@ -12,5 +12,5 @@ export TASKVIEW_SOCKET=$dir/taskview.sock TASKVIEW_DATA_DIR=$dir/data
 export TASKVIEW_IMPORT_FROM="${TASKVIEW_IMPORT_FROM-$service/test/sample-board.json}"
 echo "In other terminals:"
 echo "  export TASKVIEW_SOCKET=$TASKVIEW_SOCKET"
-echo "  $service/bin/taskview list"
+echo "  $service/bin/taskview-cli list"
 exec /usr/bin/node "$service/dist/taskview-service.mjs"

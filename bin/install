@@ -1,7 +1,6 @@
 #!/bin/sh
 # Installs or updates everything: the service, the command, the app and the bar widget.
-# --switch-agents: see service/install.
 set -eu
 root=$(cd "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd)
-"$root/service/install" "$@"
+"$root/service/install"
 if [ -x "$root/app/install" ]; then "$root/app/install"; else echo "The app has no installer yet." >&2; fi
