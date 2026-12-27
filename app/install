@@ -24,7 +24,15 @@ if [[ -d "$repo_dir/widget" ]]; then
   if command -v omarchy >/dev/null 2>&1; then
     omarchy plugin validate "$plugin_dir"
     if [[ -z "${TASKVIEW_SKIP_BAR_PUT:-}" ]]; then
-      omarchy bar put taskview.bar --section right >/dev/null 2>&1 || true
+      # The shell takes a moment to notice a new plugin. An update leaves the widget where it is.
+      shell_config="$config_home/omarchy/shell.json"
+      placed() { grep -q '"taskview.bar"' "$shell_config" 2>/dev/null; }
+      for _ in $(seq 20); do
+        placed && break
+        omarchy bar put taskview.bar --section right >/dev/null 2>&1 || true
+        placed || sleep 0.5
+      done
+      placed || echo "The widget is not on the bar yet. Run: omarchy bar put taskview.bar --section right" >&2
     fi
   fi
 fi
@@ -44,15 +52,12 @@ o.rebind(\"SUPER + SHIFT + K\", \"Task View\", \"$bind_cmd\")
 $end_marker"
 
   touch "$bindings_file"
-  tmp_file="$(mktemp)"
-  awk -v begin="$begin_marker" -v end="$end_marker" '
+  kept="$(awk -v begin="$begin_marker" -v end="$end_marker" '
     $0 == begin { skip = 1; next }
     $0 == end { skip = 0; next }
     !skip { print }
-  ' "$bindings_file" > "$tmp_file"
-  printf '\n%s\n' "$block" >> "$tmp_file"
-  cat "$tmp_file" > "$bindings_file"
-  rm -f "$tmp_file"
+  ' "$bindings_file")"
+  printf '%s\n\n%s\n' "$kept" "$block" > "$bindings_file"
 
   if command -v hyprctl >/dev/null 2>&1 && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
     hyprctl reload >/dev/null 2>&1 || true
