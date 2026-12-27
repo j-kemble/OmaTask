@@ -831,6 +831,7 @@ ApplicationWindow {
         modal: true
         focus: true
         padding: 24
+        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.5) }
         background: Rectangle {
             color: theme.background
             border.color: theme.colors.selection

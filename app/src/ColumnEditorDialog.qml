@@ -6,9 +6,13 @@ import QtQuick.Layouts
 Dialog {
     id: dlg
     anchors.centerIn: Overlay.overlay
+    width: Math.min(440, Overlay.overlay ? Overlay.overlay.width - 48 : 440)
     modal: true
     title: editingId === "" ? qsTr("New column") : qsTr("Edit column")
+    width: Math.min(420, Overlay.overlay ? Overlay.overlay.width - 48 : 420)
     Material.roundedScale: theme.radius
+
+    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.5) }
 
     property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     property string editingId: ""

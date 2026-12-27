@@ -6,9 +6,13 @@ import QtQuick.Layouts
 Dialog {
     id: dlg
     anchors.centerIn: Overlay.overlay
+    width: Math.min(500, Overlay.overlay ? Overlay.overlay.width - 48 : 500)
     modal: true
     title: qsTr("Projects")
+    width: Math.min(480, Overlay.overlay ? Overlay.overlay.width - 48 : 480)
     Material.roundedScale: theme.radius
+
+    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.5) }
 
     property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     property string editingId: ""

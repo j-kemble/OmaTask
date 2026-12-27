@@ -1,47 +1,62 @@
 #!/bin/bash
-# Installs taskview-app (binary, .desktop, icon), the Omarchy bar widget
-# (taskview.bar), and the Super+Shift+K Hyprland binding.
 set -euo pipefail
 
-app_dir="$(cd "$(dirname -- "$0")" && pwd)"
-repo_root="$(cd "$app_dir/.." && pwd)"
-prefix="${HOME}/.local"
-plugin_id="taskview.bar"
-plugin_dest="${HOME}/.config/omarchy/plugins/${plugin_id}"
-bindings_file="${HOME}/.config/hypr/bindings.lua"
-bind_marker="-- taskview-app binding"
+app_dir="$(cd "$(dirname "$0")" && pwd)"
+repo_dir="$(cd "$app_dir/.." && pwd)"
+prefix="${PREFIX:-$HOME/.local}"
+config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+plugin_dir="$config_home/omarchy/plugins/taskview.bar"
+bindings_file="$config_home/hypr/bindings.lua"
 
-# 1. Build and install the Qt Quick desktop app
+# 1. Build and install the Qt Quick app, .desktop entry, icon, and license.
 "$app_dir/bin/build"
 cmake --install "$app_dir/build" --prefix "$prefix" >/dev/null
-echo "Installed taskview-app to ${prefix}/bin/taskview-app"
 
-# 2. Install the Omarchy bar widget (copied without symlinks, per omarchy plugin validate)
-mkdir -p "$(dirname "$plugin_dest")"
-rm -rf "$plugin_dest"
-cp -r "$repo_root/widget" "$plugin_dest"
-if command -v omarchy >/dev/null 2>&1; then
-  omarchy plugin validate "$plugin_dest"
-  omarchy bar put "$plugin_id" --section right >/dev/null 2>&1 || true
-fi
-echo "Installed Omarchy bar widget to ${plugin_dest}"
+# 2. Install the thin Omarchy bar widget plugin.
+if [[ -d "$repo_dir/widget" ]]; then
+  rm -rf "$plugin_dir"
+  mkdir -p "$plugin_dir/i18n"
+  cp "$repo_dir/widget/manifest.json" "$plugin_dir/"
+  cp "$repo_dir/widget/BarWidget.qml" "$plugin_dir/"
+  cp "$repo_dir/widget/SummaryModel.js" "$plugin_dir/"
+  cp "$repo_dir/widget/i18n/"*.json "$plugin_dir/i18n/"
 
-# 3. Add Super+Shift+K binding in ~/.config/hypr/bindings.lua (idempotent)
-if [ -d "$(dirname "$bindings_file")" ]; then
-  touch "$bindings_file"
-  if ! grep -Fq "$bind_marker" "$bindings_file" && ! grep -Fq "taskview-app toggle" "$bindings_file"; then
-    cp "$bindings_file" "${bindings_file}.bak.$(date +%s)" 2>/dev/null || true
-    printf '\n%s\no.bind("SUPER + SHIFT + K", "Task View", "%s/bin/taskview-app toggle")\n' \
-      "$bind_marker" "$prefix" >> "$bindings_file"
-    echo "Added SUPER + SHIFT + K binding to ${bindings_file}"
-  fi
-  if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && command -v hyprctl >/dev/null 2>&1; then
-    hyprctl reload >/dev/null 2>&1 || true
-    errors="$(hyprctl configerrors 2>/dev/null || true)"
-    if [ -n "$errors" ]; then
-      echo "Hyprland config errors:" >&2
-      echo "$errors" >&2
-      exit 1
+  if command -v omarchy >/dev/null 2>&1; then
+    omarchy plugin validate "$plugin_dir"
+    if [[ -z "${TASKVIEW_SKIP_BAR_PUT:-}" ]]; then
+      omarchy bar put taskview.bar --section right >/dev/null 2>&1 || true
     fi
   fi
 fi
+
+# 3. Install the Super+Shift+K binding in Hyprland's bindings.lua (idempotent).
+if [[ -z "${TASKVIEW_SKIP_BINDING:-}" && -d "$config_home/hypr" ]]; then
+  begin_marker="-- BEGIN taskview-app"
+  end_marker="-- END taskview-app"
+  exec_bin="$prefix/bin/taskview-app"
+  if [[ "$prefix" == "$HOME/.local" ]]; then
+    bind_cmd="taskview-app toggle"
+  else
+    bind_cmd="$exec_bin toggle"
+  fi
+  block="$begin_marker
+o.rebind(\"SUPER + SHIFT + K\", \"Task View\", \"$bind_cmd\")
+$end_marker"
+
+  touch "$bindings_file"
+  tmp_file="$(mktemp)"
+  awk -v begin="$begin_marker" -v end="$end_marker" '
+    $0 == begin { skip = 1; next }
+    $0 == end { skip = 0; next }
+    !skip { print }
+  ' "$bindings_file" > "$tmp_file"
+  printf '\n%s\n' "$block" >> "$tmp_file"
+  cat "$tmp_file" > "$bindings_file"
+  rm -f "$tmp_file"
+
+  if command -v hyprctl >/dev/null 2>&1 && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+    hyprctl reload >/dev/null 2>&1 || true
+  fi
+fi
+
+echo "Installed taskview-app to $prefix and widget to $plugin_dir"

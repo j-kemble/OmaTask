@@ -1,34 +1,56 @@
 #!/bin/bash
-# Removes taskview-app, the Omarchy bar widget (taskview.bar), and the Super+Shift+K binding.
 set -euo pipefail
 
-prefix="${HOME}/.local"
-plugin_id="taskview.bar"
-plugin_dest="${HOME}/.config/omarchy/plugins/${plugin_id}"
-bindings_file="${HOME}/.config/hypr/bindings.lua"
-bind_marker="-- taskview-app binding"
+prefix="${PREFIX:-$HOME/.local}"
+config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+plugin_dir="$config_home/omarchy/plugins/taskview.bar"
+shell_json="$config_home/omarchy/shell.json"
+bindings_file="$config_home/hypr/bindings.lua"
 
-# 1. Remove app binary, .desktop entry, icon, license
-rm -f "${prefix}/bin/taskview-app" \
-      "${prefix}/share/applications/taskview-app.desktop" \
-      "${prefix}/share/icons/hicolor/scalable/apps/taskview-app.svg"
-rm -rf "${prefix}/share/licenses/taskview-app"
+# 1. Remove app binary, .desktop entry, icon, and license.
+rm -f \
+  "$prefix/bin/taskview-app" \
+  "$prefix/share/applications/taskview-app.desktop" \
+  "$prefix/share/icons/hicolor/scalable/apps/taskview-app.svg" \
+  "$prefix/share/licenses/taskview-app/LICENSE"
+rmdir "$prefix/share/licenses/taskview-app" 2>/dev/null || true
 
-# 2. Disable and remove bar widget
-if command -v omarchy >/dev/null 2>&1; then
-  omarchy plugin disable "$plugin_id" >/dev/null 2>&1 || true
+# 2. Remove the Omarchy bar widget and drop it from shell.json bar layout if present.
+rm -rf "$plugin_dir"
+if [[ -f "$shell_json" ]] && command -v jq >/dev/null 2>&1; then
+  tmp_shell="$(mktemp)"
+  if jq '
+    if (.bar.layout | type) == "object" then
+      .bar.layout |= with_entries(
+        if (.value | type) == "array" then
+          .value |= map(select((if type == "string" then . else .id // empty end) != "taskview.bar"))
+        else . end
+      )
+    else . end
+  ' "$shell_json" > "$tmp_shell"; then
+    cat "$tmp_shell" > "$shell_json"
+    rm -f "$tmp_shell"
+  else
+    rm -f "$tmp_shell"
+  fi
 fi
-rm -rf "$plugin_dest"
 
-# 3. Remove Super+Shift+K binding if we added it
-if [ -f "$bindings_file" ] && grep -Fq "taskview-app toggle" "$bindings_file"; then
-  cp "$bindings_file" "${bindings_file}.bak.$(date +%s)" 2>/dev/null || true
-  tmp="$(mktemp)"
-  grep -Fv "$bind_marker" "$bindings_file" | grep -Fv "taskview-app toggle" > "$tmp" || true
-  mv "$tmp" "$bindings_file"
-  if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && command -v hyprctl >/dev/null 2>&1; then
+# 3. Remove the Super+Shift+K binding block from Hyprland's bindings.lua.
+if [[ -f "$bindings_file" ]]; then
+  begin_marker="-- BEGIN taskview-app"
+  end_marker="-- END taskview-app"
+  tmp_file="$(mktemp)"
+  awk -v begin="$begin_marker" -v end="$end_marker" '
+    $0 == begin { skip = 1; next }
+    $0 == end { skip = 0; next }
+    !skip { print }
+  ' "$bindings_file" > "$tmp_file"
+  cat "$tmp_file" > "$bindings_file"
+  rm -f "$tmp_file"
+
+  if command -v hyprctl >/dev/null 2>&1 && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
     hyprctl reload >/dev/null 2>&1 || true
   fi
 fi
 
-echo "Removed taskview-app and ${plugin_id}"
+echo "Uninstalled taskview-app and widget"

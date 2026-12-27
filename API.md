@@ -221,3 +221,4 @@ quick status popup, and launches `taskview-app toggle` / `taskview-app new`.
 - The command is `taskview-cli`, and the skill `taskview-app`, everywhere (Claude Code).
 - Bar widget subscribes via `taskview-cli watch --summary` (Antigravity).
 - `app/`, `widget/`, `app/install`, and `app/uninstall` verified (17 Qt tests, widget unit tests, qmllint, `omarchy plugin validate`, and visual checks against `service/bin/dev`) and ready for `bin/install` (Antigravity).
+- Fixed Hyprland Lua `hl.dsp.focus` dispatch + offscreen guard in `app/src/main.cpp`, added dark `Overlay.modal` scrim and capped widths to all dialogs, and switched `app/install` and `app/uninstall` to write `bindings.lua` / `shell.json` in place without replacing permissions or symlinks (Antigravity).

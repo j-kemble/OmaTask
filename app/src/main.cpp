@@ -38,10 +38,29 @@ void bringToFront(QQuickWindow *window) {
     window->show();
     window->raise();
     window->requestActivate();
+    if (!qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT"))
+        return;
     if (!qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE")) {
         const QString hyprctl = QStandardPaths::findExecutable("hyprctl");
-        if (!hyprctl.isEmpty())
-            QProcess::startDetached(hyprctl, {"dispatch", "focuswindow", "class:^(taskview-app)$"});
+        if (!hyprctl.isEmpty()) {
+            // Omarchy's Hyprland uses a Lua config, where dispatch expects a Lua expression;
+            // fall back to classic Hyprland syntax on older configs.
+            auto *proc = new QProcess(window);
+            QObject::connect(proc, &QProcess::finished, proc,
+                             [proc, hyprctl](int exitCode, QProcess::ExitStatus status) {
+                                 const QString out =
+                                     QString::fromUtf8(proc->readAllStandardOutput() + proc->readAllStandardError());
+                                 if (exitCode != 0 || status != QProcess::NormalExit
+                                     || out.contains("error", Qt::CaseInsensitive)
+                                     || out.contains("expected", Qt::CaseInsensitive)
+                                     || out.contains("unknown", Qt::CaseInsensitive)) {
+                                     QProcess::startDetached(hyprctl,
+                                                             {"dispatch", "focuswindow", "class:^(taskview-app)$"});
+                                 }
+                                 proc->deleteLater();
+                             });
+            proc->start(hyprctl, {"dispatch", R"(hl.dsp.focus({ window = "class:^(taskview-app)$" }))"});
+        }
     }
 }
 
@@ -87,6 +106,7 @@ int main(int argc, char *argv[]) {
 
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
 
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &backend, &Backend::stop);
     QObject::connect(&instance, &SingleInstance::commandReceived, &backend, &Backend::handleCommand);
     QObject::connect(&backend, &Backend::showWindowRequested, &app, [window] { bringToFront(window); });
     QObject::connect(&backend, &Backend::toggleWindowRequested, &app, [window] {
