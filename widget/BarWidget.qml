@@ -75,9 +75,17 @@ BarWidget {
     directory: Qt.resolvedUrl("i18n")
   }
 
+  property bool destroying: false
+
+  Component.onDestruction: {
+    destroying = true
+    reconnectTimer.stop()
+    watchProc.running = false
+  }
+
   Process {
     id: watchProc
-    command: ["sh", "-c", "PATH=\"$HOME/.local/bin:$PATH\" exec taskview watch --summary"]
+    command: ["sh", "-c", "PATH=\"$HOME/.local/bin:$PATH\" exec taskview-cli watch --summary"]
     running: true
     stdout: SplitParser {
       onRead: function(line) {
@@ -85,6 +93,7 @@ BarWidget {
       }
     }
     onExited: function() {
+      if (root.destroying) return
       if (root.hasLiveStream) {
         root.serviceOnline = false
         root.hasLiveStream = false
@@ -99,7 +108,7 @@ BarWidget {
     id: reconnectTimer
     repeat: false
     onTriggered: {
-      if (!watchProc.running)
+      if (!root.destroying && !watchProc.running)
         watchProc.running = true
     }
   }

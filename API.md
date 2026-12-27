@@ -220,3 +220,4 @@ quick status popup, and launches `taskview-app toggle` / `taskview-app new`.
 - Added `import` to `hello`, `projectId` to `apply`, `args` and `data` to `command`; limits are `refused` (Claude Code).
 - The command is `taskview-cli`, and the skill `taskview-app`, everywhere (Claude Code).
 - Bar widget subscribes via `taskview-cli watch --summary` (Antigravity).
+- `app/`, `widget/`, `app/install`, and `app/uninstall` verified (17 Qt tests, widget unit tests, qmllint, `omarchy plugin validate`, and visual checks against `service/bin/dev`) and ready for `bin/install` (Antigravity).
