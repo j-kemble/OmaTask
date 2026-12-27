@@ -1,0 +1,16 @@
+# The real window against the real service. Run with bin/test-e2e.
+cmake_minimum_required(VERSION 3.21)
+project(taskview-e2e LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Test)
+set(repo ${CMAKE_SOURCE_DIR}/../..)
+file(GLOB sources CONFIGURE_DEPENDS ${repo}/app/src/*.cpp ${repo}/app/src/*.h)
+list(REMOVE_ITEM sources ${repo}/app/src/main.cpp)
+list(FILTER sources EXCLUDE REGEX "/main\\.cpp$")
+add_executable(e2e e2e.cpp ${sources} ${repo}/app/src/resources.qrc)
+target_include_directories(e2e PRIVATE ${repo}/app/src)
+target_compile_definitions(e2e PRIVATE REPO="${repo}")
+target_link_libraries(e2e PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick
+  Qt6::QuickControls2 Qt6::DBus Qt6::Test)

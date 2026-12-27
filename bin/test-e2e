@@ -1,0 +1,8 @@
+#!/bin/sh
+# Builds and runs the test of the real app against the real service, offscreen.
+set -eu
+root=$(cd "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd)
+"$root/service/bin/build" >/dev/null
+cmake -S "$root/tests/e2e" -B "$root/build/e2e" -DCMAKE_BUILD_TYPE=Release >/dev/null
+cmake --build "$root/build/e2e" -j"$(( ($(nproc) + 1) / 2 ))" >/dev/null
+QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 timeout 90 "$root/build/e2e/e2e" "$@"

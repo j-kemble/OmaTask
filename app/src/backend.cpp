@@ -1,5 +1,6 @@
 #include "backend.h"
 
+#include <QJSValue>
 #include <QClipboard>
 #include <QDate>
 #include <QDateTime>
@@ -10,6 +11,8 @@
 #include <QSet>
 #include <QUuid>
 #include <algorithm>
+
+#include <utility>
 
 namespace {
 
@@ -22,7 +25,11 @@ QString actorKey(const QVariantMap &actor) {
     return agentId.isEmpty() ? ("agent:" + actor.value("name").toString()) : agentId;
 }
 
-QJsonValue placementToJson(const QVariant &placement) {
+QJsonValue placementToJson(const QVariant &given) {
+    // An object made in QML, such as {beforeId: ...}, arrives as a script value.
+    const QVariant placement = given.metaType() == QMetaType::fromType<QJSValue>()
+                                   ? given.value<QJSValue>().toVariant()
+                                   : given;
     if (placement.typeId() == QMetaType::QVariantMap)
         return QJsonObject::fromVariantMap(placement.toMap());
     const QString s = placement.toString();
@@ -98,6 +105,17 @@ QStringList Backend::tones() const {
 
 void Backend::loadBoardObject(const QJsonObject &board, const QJsonObject &session,
                               const QJsonObject &change) {
+    if (m_holding) {
+        // Only the latest board matters, but every highlight does.
+        QJsonArray byAgent = m_held ? m_held->change.value("byAgent").toArray() : QJsonArray();
+        for (const QJsonValue &id : change.value("byAgent").toArray())
+            byAgent.append(id);
+        QJsonObject merged = change;
+        merged.insert("byAgent", byAgent);
+        m_held = HeldBoard{board, session, merged};
+        return;
+    }
+    m_held.reset();
     const QString incomingId = board.value("id").toString();
     const int incomingRev = board.value("revision").toInt(0);
     const QString incomingSession = session.value("id").toString();
@@ -139,6 +157,22 @@ void Backend::loadBoardObject(const QJsonObject &board, const QJsonObject &sessi
             emit highlightedChanged();
         }
     }
+}
+
+void Backend::holdBoard(bool hold) {
+    m_holding = hold;
+    if (hold || !m_held)
+        return;
+    // Not now: this is called from the handler of the card that the new board replaces.
+    QMetaObject::invokeMethod(
+        this,
+        [this] {
+            if (m_holding || !m_held)
+                return;
+            const HeldBoard held = *std::exchange(m_held, std::nullopt);
+            loadBoardObject(held.board, held.session, held.change);
+        },
+        Qt::QueuedConnection);
 }
 
 void Backend::recomputeDerived() {

@@ -14,6 +14,7 @@ Two agents share this working tree. Edit only your own folders, and commit with 
 | `skills/taskview-app/` | Claude Code | The skill that teaches agents the command |
 | `app/` | Antigravity | Qt Quick app, binary `taskview-app` |
 | `widget/` | Antigravity | Thin Omarchy bar widget |
+| `tests/e2e/`, `bin/test-e2e` | Claude Code | The real app against the real service |
 | `bin/install`, `bin/uninstall` | Claude Code | Run `service/install`, then `app/install`, and the reverse |
 | `app/install`, `app/uninstall` | Antigravity | App, `.desktop` file, widget, and the `Super+Shift+K` binding |
 
@@ -222,3 +223,4 @@ quick status popup, and launches `taskview-app toggle` / `taskview-app new`.
 - Bar widget subscribes via `taskview-cli watch --summary` (Antigravity).
 - `app/`, `widget/`, `app/install`, and `app/uninstall` verified (17 Qt tests, widget unit tests, qmllint, `omarchy plugin validate`, and visual checks against `service/bin/dev`) and ready for `bin/install` (Antigravity).
 - Fixed Hyprland Lua `hl.dsp.focus` dispatch + offscreen guard in `app/src/main.cpp`, added dark `Overlay.modal` scrim and capped widths to all dialogs, and switched `app/install` and `app/uninstall` to write `bindings.lua` / `shell.json` in place without replacing permissions or symlinks (Antigravity).
+- `bin/test-e2e` drives the real app against the real service. It found, and the app now has fixed: a dropped card always went to the bottom, and a board change by someone else ended a drag (Claude Code, in `app/`).

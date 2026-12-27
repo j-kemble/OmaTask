@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QStringList>
 #include <QTimer>
+#include <optional>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -66,6 +67,10 @@ public:
     // Test / offline loader helper.
     void loadBoardObject(const QJsonObject &board, const QJsonObject &session = {},
                          const QJsonObject &change = {});
+
+    // While a card is dragged, new boards wait: showing one rebuilds the cards, the one under the
+    // pointer included, and that would end the drag.
+    Q_INVOKABLE void holdBoard(bool hold);
 
     // Read-only query helpers for QML views.
     Q_INVOKABLE QVariantList tasksForColumn(const QString &columnId, const QString &query = {},
@@ -166,6 +171,11 @@ signals:
     void openTaskRequested(const QString &taskId);
 
 private:
+    struct HeldBoard {
+        QJsonObject board, session, change;
+    };
+    bool m_holding = false;
+    std::optional<HeldBoard> m_held;
     void applyOp(const QJsonObject &op, const QStringList &targetIds = {},
                  std::function<void(bool ok, const QJsonObject &result, const QString &code,
                                     const QString &message)> onDone = {});

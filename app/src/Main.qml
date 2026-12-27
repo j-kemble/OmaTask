@@ -81,6 +81,7 @@ ApplicationWindow {
     }
 
     function startDrag(task, cardItem, wx, wy, grabX, grabY) {
+        backend.holdBoard(true)
         dragTask = task
         dragX = wx
         dragY = wy
@@ -101,6 +102,7 @@ ApplicationWindow {
     }
 
     function cancelDrag() {
+        backend.holdBoard(false)
         dragTask = null
         dropColumnId = ""
         dropPlacement = null
