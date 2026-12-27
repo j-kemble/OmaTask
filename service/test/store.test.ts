@@ -1,12 +1,11 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Actor } from "../shared/model";
-import { BoardError } from "../shared/reducer";
-import { BOARD_FILENAME, resolveBoardFile, resolveDataDir } from "./paths";
-import { createBoardStore } from "./store";
+import type { Actor } from "../src/model";
+import { BoardError } from "../src/reducer";
+import { dataDir, importSource, socketPath } from "../src/paths";
+import { createBoardStore } from "../src/store";
 
 const USER: Actor = { kind: "user", name: "You" };
 
@@ -21,22 +20,15 @@ afterEach(async () => {
   await fs.rm(tmpDir, { recursive: true, force: true });
 });
 
-describe("server/paths", () => {
-  it("prefers server.dataDir, falls back to PASEO_HOME", () => {
-    const fakeServer = { dataDir: "/custom/data" } as unknown as PluginServerContext;
-    expect(resolveDataDir(fakeServer)).toBe("/custom/data");
-    expect(resolveBoardFile(fakeServer)).toBe(path.join("/custom/data", BOARD_FILENAME));
-
-    const prevHome = process.env.PASEO_HOME;
-    try {
-      process.env.PASEO_HOME = "/tmp/fake-paseo-home";
-      expect(resolveDataDir({} as PluginServerContext)).toBe(
-        path.join("/tmp/fake-paseo-home", "plugin-data", "taskview"),
-      );
-    } finally {
-      if (prevHome === undefined) delete process.env.PASEO_HOME;
-      else process.env.PASEO_HOME = prevHome;
-    }
+describe("paths", () => {
+  it("follows the overrides, then XDG, and ignores relative XDG folders", () => {
+    expect(dataDir({ TASKVIEW_DATA_DIR: "/custom", XDG_DATA_HOME: "/data" })).toBe("/custom");
+    expect(dataDir({ XDG_DATA_HOME: "/data" })).toBe("/data/taskview");
+    expect(dataDir({ XDG_DATA_HOME: "data" })).toBe(path.join(os.homedir(), ".local/share/taskview"));
+    expect(socketPath({ TASKVIEW_SOCKET: "/s.sock" })).toBe("/s.sock");
+    expect(socketPath({ XDG_RUNTIME_DIR: "/run/user/7" })).toBe("/run/user/7/taskview/taskview.sock");
+    expect(importSource({ TASKVIEW_IMPORT_FROM: "" })).toBeNull();
+    expect(importSource({ PASEO_HOME: "/p" })).toBe("/p/plugin-data/taskview/board.json");
   });
 });
 

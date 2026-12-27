@@ -1,0 +1,14 @@
+#!/bin/sh
+# Removes the service and the command. The board stays, in ~/.local/share/taskview.
+set -eu
+lib=$HOME/.local/lib/taskview
+systemctl --user disable --now taskview.service 2>/dev/null || true
+rm -f "$HOME/.config/systemd/user/taskview.service"
+systemctl --user daemon-reload
+for name in "$HOME/.local/bin/taskview" "$HOME/.local/bin/taskview-cli" \
+  "$HOME/.claude/skills/taskview" "$HOME/.agents/skills/taskview"; do
+  # Only links that lead here.
+  case $(readlink "$name" 2>/dev/null || true) in "$lib"/*) rm -f "$name" ;; esac
+done
+rm -rf "$lib"
+echo "Removed. The board is still in ${XDG_DATA_HOME:-$HOME/.local/share}/taskview"

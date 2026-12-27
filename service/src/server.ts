@@ -36,6 +36,8 @@ export interface ServerOptions {
   info: { version: string; dataDir: string; import: ImportRecord | null };
   /** For tests. */
   now?: () => Date;
+  /** How often to look whether the day changed. */
+  dayCheckMs?: number;
 }
 
 export interface BoardServer {
@@ -295,7 +297,7 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
     if (today === day) return;
     day = today;
     for (const connection of connections) connection.push();
-  }, 30_000);
+  }, options.dayCheckMs ?? 30_000);
   clock.unref();
 
   return {

@@ -68,10 +68,9 @@ function findProject(board: Board, projectId: string): BoardProject {
 }
 
 /** Two projects with one name, or one folder, could not be told apart in a terminal. */
-function checkProject(board: Board, next: BoardProject): void {
+function checkProject(others: readonly BoardProject[], next: BoardProject): void {
   const name = next.name.toLowerCase();
-  for (const other of board.projects) {
-    if (other.id === next.id) continue;
+  for (const other of others) {
     if (other.name.trim().toLowerCase() === name) {
       throw new BoardError(`There is already a project named "${other.name}"`);
     }
@@ -634,7 +633,7 @@ function apply(board: Board, op: BoardOp, ctx: OpContext): OpResult {
         throw new BoardError(`A board holds at most ${LIMITS.projects} projects`);
       }
       const project = { id: `prj_${ctx.newId()}`, name: op.name, path: op.path ?? null };
-      checkProject(board, project);
+      checkProject(board.projects, project);
       const projects = [...board.projects, project];
       return { board: { ...board, projects }, taskIds: [], projectId: project.id };
     }
@@ -643,7 +642,7 @@ function apply(board: Board, op: BoardOp, ctx: OpContext): OpResult {
       if (op.name === undefined && op.path === undefined) throw new BoardError("No fields to update");
       const path = op.path === undefined ? project.path : op.path;
       const next = { ...project, name: op.name ?? project.name, path };
-      checkProject(board, next);
+      checkProject(board.projects.filter((other) => other !== project), next);
       const projects = board.projects.map((other) => (other === project ? next : other));
       // Not an edit of the tasks, so it leaves no trace in them.
       const tasks =

@@ -1,0 +1,144 @@
+// Runs the built command against the built service.
+import { type ChildProcess, execFile, execFileSync, spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, expect, it } from "vitest";
+
+const root = path.join(import.meta.dirname, "..");
+let dir: string;
+let service: ChildProcess;
+let env: Record<string, string>;
+
+function start(): Promise<void> {
+  service = spawn(process.execPath, [path.join(root, "dist/taskview-service.mjs")], { env });
+  return new Promise((resolve, reject) => {
+    service.stdout!.once("data", () => resolve());
+    service.once("exit", (code) => reject(new Error(`exit ${code}`)));
+  });
+}
+function run(args: string[], options: { cwd?: string; env?: object; input?: string } = {}) {
+  return new Promise<{ code: number; out: string; err: string }>((resolve) => {
+    const child = execFile(
+      process.execPath,
+      [path.join(root, "dist/taskview.mjs"), ...args],
+      { cwd: options.cwd ?? dir, env: { ...env, ...options.env } },
+      (error, out, err) => resolve({ code: error ? Number(error.code) : 0, out, err }),
+    );
+    child.stdin!.end(options.input ?? "");
+  });
+}
+const json = async (...args: string[]) => JSON.parse((await run([...args, "--json"])).out);
+
+beforeAll(async () => {
+  execFileSync(process.execPath, [path.join(root, "node_modules/rolldown/bin/cli.mjs"), "-c"], { cwd: root });
+  dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "taskview-cli-")));
+  env = {
+    PATH: "/usr/bin",
+    HOME: dir,
+    TASKVIEW_SOCKET: path.join(dir, "s.sock"),
+    TASKVIEW_DATA_DIR: path.join(dir, "data"),
+    TASKVIEW_IMPORT_FROM: "",
+    TASKVIEW_AS: "Tester",
+  };
+  await start();
+}, 30_000);
+afterAll(async () => {
+  service.removeAllListeners("exit");
+  service.kill();
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
+it("creates and edits a task from shell words", async () => {
+  await fs.mkdir(path.join(dir, "site", "src"), { recursive: true });
+  expect((await run(["projects", "create", "--name", "Site", "--path", "site"])).code).toBe(0);
+  const args = ["create", "42", "--labels", "[wip]", "--labels", "true", "--due-date", "2027-01-01", "--description", "-", "--checklist", "one"];
+  const made = await run(args, { cwd: path.join(dir, "site", "src"), input: "Line 1\nLine 2\n" });
+  expect(made).toMatchObject({ code: 0, err: "" });
+  const { tasks } = await json("get", "T-1");
+  expect(tasks[0]).toMatchObject({
+    title: "42",
+    description: "Line 1\nLine 2",
+    labels: ["[wip]", "true"],
+    dueDate: "2027-01-01",
+    project: { name: "Site" },
+    createdBy: { kind: "agent", name: "Tester", agentId: "terminal:Tester" },
+  });
+  const item = tasks[0].checklist[0].id;
+  await run(["checklist", "T-1", "--check", item, "--edit", `{"id":"${item}","text":"two"}`]);
+  await run(["update", "T-1", "--assignee", "me", "--dueDate", "null"]);
+  await run(["move", "T-1", "In progress", "--index", "1"]);
+  await run(["comment", "T-1", "Done", "with", "it", "--as", "user"]);
+  const { tasks: mine } = await json("list", "--assignee", "me");
+  expect(mine).toMatchObject([
+    {
+      columnId: "in-progress",
+      dueDate: null,
+      checklist: [{ text: "two", done: true }],
+      comments: [{ body: "Done with it", author: { kind: "user", name: "You" } }],
+    },
+  ]);
+});
+
+it("creates several from JSON, and nothing when one is wrong", async () => {
+  const before = (await json("list")).total;
+  const good = await run(["create", '{"tasks":[{"title":"A"},{"title":"B","project":null}]}']);
+  expect(good.code).toBe(0);
+  const bad = await run(["create", '{"tasks":[{"title":"C"},{"title":"D","column":"nope"}]}']);
+  expect(bad).toMatchObject({ code: 1, out: "" });
+  expect(bad.err).toContain('Column "nope" does not exist');
+  expect((await json("list")).total).toBe(before + 2);
+});
+
+it("explains mistakes and exits with 1", async () => {
+  const errors: [string[], RegExp][] = [
+    [["list", "--colum", "todo"], /Unknown option --colum/],
+    [["frobnicate"], /Unknown command/],
+    [["create", "Fix", "it"], /quotes/],
+    [["move", "T-1"], /Usage/],
+    [["get", "T-99"], /not found/],
+    [["update", "T-1", "--due-date", "tomorrow"], /real date/],
+    [["update", "T-1", "--assignee", "Nobody"], /Nobody on the board/],
+    [["update", "T-1", "--project", "Nope"], /projects create/],
+    [["create", "{oops"], /not valid JSON/],
+    [["comment", "T-1", "--body"], /needs a value/],
+  ];
+  for (const [args, message] of errors) {
+    const result = await run(args);
+    expect(result.err, args.join(" ")).toMatch(message);
+    expect(result.code).toBe(1);
+  }
+});
+
+it("helps with and without a command", async () => {
+  expect((await run([])).out).toContain("taskview list");
+  expect((await run(["help", "create"])).out).toContain("--due-date TEXT");
+  expect((await run(["move", "--help"])).out).toContain("--before-id");
+  expect((await run(["help", "nope"])).code).toBe(1);
+});
+
+it("keeps notes safe from blind overwrites", async () => {
+  await run(["notes-write", "create", "--title", "N", "--body", "a"]);
+  await run(["notes-write", "update", "--id", "N-1", "--append", "b"]);
+  const blind = await run(["notes-write", "update", "--id", "N-1", "--body", "c"]);
+  expect(blind.err).toContain("ifUpdatedAt is required");
+  expect((await json("notes-read", "N-1")).notes[0].body).toBe("a\nb");
+});
+
+it("watches, survives a restart of the service, and says when it is down", async () => {
+  const child = spawn(process.execPath, [path.join(root, "dist/taskview.mjs"), "watch", "--summary"], { env });
+  const first = await new Promise<Buffer>((resolve) => child.stdout.once("data", resolve));
+  expect(JSON.parse(first.toString()).event).toBe("summary");
+  const ended = new Promise((resolve) => child.once("exit", resolve));
+  const board = (await run(["board"])).out;
+  service.removeAllListeners("exit");
+  const exited = new Promise((resolve) => service.once("exit", resolve));
+  service.kill();
+  expect(await exited).toBe(0);
+  expect(await ended).toBe(1);
+  const down = await run(["list"]);
+  expect(down).toMatchObject({ code: 1, err: expect.stringContaining("not running") });
+  await start();
+  expect((await run(["board"])).out).toBe(board);
+  expect((await run(["status"])).out).toContain(path.join(dir, "data"));
+});

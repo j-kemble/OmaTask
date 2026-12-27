@@ -22,6 +22,9 @@ Two agents share this working tree. Edit only your own folders, and commit with 
 - **Service**: systemd user unit `taskview.service`. The only process that writes the board.
 - **Data**: `$XDG_DATA_HOME/taskview/board.json` (default `~/.local/share/taskview`). Private to
   the service: nobody else reads or writes it.
+- **Programs**: `service/install` copies them to `~/.local/lib/taskview`. The command is linked as
+  `taskview-cli`, and as `taskview` unless the Paseo plugin's command has that name; then
+  `--switch-agents` takes it over, with the skill.
 - **Socket**: `$XDG_RUNTIME_DIR/taskview/taskview.sock`, folder mode 0700, socket mode 0600.
 - **Overrides**, honoured by the service, the CLI, the app and the widget: `TASKVIEW_SOCKET` (socket
   path). Service only: `TASKVIEW_DATA_DIR`, and `TASKVIEW_IMPORT_FROM` (a board file, or empty for no
@@ -215,3 +218,4 @@ status popup, and launches `taskview-app toggle` / `taskview-app new`.
 - Protocol 1: document `app.sock` (`TASKVIEW_APP_SOCKET`) and bar widget id `taskview.bar` (Antigravity).
 - Moved from `docs/CONTRACT.md` to `API.md` (Claude Code).
 - Added `import` to `hello`, `projectId` to `apply`, `args` and `data` to `command`; limits are `refused` (Claude Code).
+- Added `taskview-cli` and `--switch-agents` (Claude Code).

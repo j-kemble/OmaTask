@@ -6,10 +6,9 @@ import {
   createDefaultBoard,
   LIMITS,
   openBlockers,
-  withCurrentNames,
-} from "../shared/model";
-import { type BoardOp, boardOpSchema } from "../shared/ops";
-import { applyOp, BoardError, type OpContext, reopenColumn } from "../shared/reducer";
+} from "../src/model";
+import { type BoardOp, boardOpSchema } from "../src/ops";
+import { applyOp, BoardError, type OpContext, reopenColumn } from "../src/reducer";
 
 const USER: Actor = { kind: "user", name: "You" };
 const AGENT: Actor = { kind: "agent", agentId: "ag-1", provider: "codex", name: "Builder" };
@@ -189,7 +188,10 @@ describe("shared/reducer", () => {
   });
 
   it("updates tasks, clears nullable fields, caps activity, and detects blocker cycles", () => {
-    let board = createDefaultBoard();
+    let board: Board = {
+      ...createDefaultBoard(),
+      projects: [{ id: "p1", name: "App", path: null }],
+    };
     board = run(board, { type: "task.create", fields: { title: "A" } }).board;
     board = run(board, { type: "task.create", fields: { title: "B" } }).board;
     board = run(board, { type: "task.create", fields: { title: "C" } }).board;
@@ -477,18 +479,19 @@ describe("values changed in the app", () => {
     expect(board.tasks[0]!.completedFrom).toBeNull();
   });
 
-  it("shows current names, and the kept ones for what is gone", () => {
-    let { board } = run(createDefaultBoard(), {
-      type: "task.create",
-      fields: { title: "A", project: { id: "p", name: "Old" }, assignee: AGENT },
-    });
-    ({ board } = run(board, { type: "task.create", fields: { title: "B", project: { id: "gone", name: "Kept" } } }));
-    const [a, b] = withCurrentNames(board.tasks, {
-      projects: new Map([["p", "New"]]),
-      agents: new Map([["ag-1", "Renamed"]]),
-    });
-    expect(a).toMatchObject({ project: { id: "p", name: "New" }, assignee: { name: "Renamed" } });
-    expect(b).toBe(board.tasks[1]);
+  it("keeps the names of tasks' projects as they are in the board's list", () => {
+    let { board, projectId } = run(createDefaultBoard(), { type: "project.create", name: "Old" });
+    const project = { id: projectId!, name: "Made up" };
+    ({ board } = run(board, { type: "task.create", fields: { title: "A", project } }));
+    expect(board.tasks[0]!.project!.name).toBe("Old");
+    ({ board } = run(board, { type: "project.update", projectId: project.id, name: "New" }));
+    expect(board.tasks[0]!.project).toEqual({ id: project.id, name: "New" });
+    expect(() => run(board, { type: "project.create", name: "new" })).toThrow(/already/);
+    const elsewhere = { title: "B", project: { id: "gone", name: "Gone" } };
+    expect(() => run(board, { type: "task.create", fields: elsewhere })).toThrow(/does not exist/);
+    const deleted = run(board, { type: "project.delete", projectId: project.id });
+    expect(deleted.taskIds).toEqual(["T-1"]);
+    expect(deleted.board).toMatchObject({ projects: [], tasks: [{ project: null }] });
   });
 });
 

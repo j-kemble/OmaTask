@@ -4,7 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import { type Board, type BoardProject, boardSchema, createDefaultBoard, LIMITS } from "./model";
 import { FILE_MODE } from "./paths";
-import { repair } from "./store";
+import { type FirstBoard, repair } from "./store";
 
 export const importRecordSchema = z.object({
   from: z.string(),
@@ -74,7 +74,7 @@ export async function importBoard(
   source: string | null,
   dataDir: string,
   now: () => string = () => new Date().toISOString(),
-): Promise<Board | null> {
+): Promise<FirstBoard | null> {
   if (source === null) return null;
   const recorded = await fs.stat(recordFile(dataDir)).then(
     () => true,
@@ -90,7 +90,7 @@ export async function importBoard(
     throw error;
   }
 
-  const record = async (tasks: number, notes: number, error: string | null) => {
+  const record = (tasks: number, notes: number, error: string | null) => async () => {
     const entry: ImportRecord = { from: source, at: now(), tasks, notes, error };
     await fs.writeFile(recordFile(dataDir), `${JSON.stringify(entry, null, 2)}\n`, {
       mode: FILE_MODE,
@@ -101,21 +101,25 @@ export async function importBoard(
     const repaired = repair(boardSchema.parse(JSON.parse(raw)));
     if ("reason" in repaired) throw new Error(repaired.reason);
     const board = await withPaseoProjects(repaired.board, source);
-    await record(board.tasks.length, board.notes.length, null);
     const count = `${board.tasks.length} tasks and ${board.notes.length} notes`;
     return {
-      ...board,
-      // Its receipts are about changes sent to the plugin.
-      applied: [],
-      forgotten: 0,
-      notice: `Imported ${count} from the Task View plugin in Paseo. The two boards are separate from now on.`,
+      board: {
+        ...board,
+        // Its receipts are about changes sent to the plugin.
+        applied: [],
+        forgotten: 0,
+        notice: `Imported ${count} from the Task View plugin in Paseo. The two boards are separate from now on.`,
+      },
+      saved: record(board.tasks.length, board.notes.length, null),
     };
   } catch (error) {
     const reason = error instanceof z.ZodError ? z.prettifyError(error) : String(error);
-    await record(0, 0, reason);
     return {
-      ...createDefaultBoard(),
-      notice: `The Paseo board at ${source} could not be imported, so this is a new one. Details are in ${recordFile(dataDir)}`,
+      board: {
+        ...createDefaultBoard(),
+        notice: `The Paseo board at ${source} could not be imported, so this is a new one. Details are in ${recordFile(dataDir)}`,
+      },
+      saved: record(0, 0, reason),
     };
   }
 }

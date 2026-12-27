@@ -25,10 +25,16 @@ export interface BoardChange {
 }
 export type BoardListener = (board: Board, change: BoardChange) => void;
 
+export interface FirstBoard {
+  board: Board;
+  /** Called once the board is on disk, so that a crash before then leaves everything to do again. */
+  saved(): Promise<void>;
+}
+
 export interface BoardStoreOptions {
   file: string;
   /** Gives the first board when there is no file yet. Null for the default one. */
-  firstBoard?: () => Promise<Board | null>;
+  firstBoard?: () => Promise<FirstBoard | null>;
   now?: () => string;
   newId?: () => string;
 }
@@ -315,8 +321,10 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       if (isErrnoException(err) && err.code === "ENOENT") {
         const first = (await options.firstBoard?.()) ?? null;
         // Without an ID it gets a new one, so that nothing meant for its source reaches it.
-        const usable = first && (await makeUsable({ ...first, id: "" }, serialize(first)));
-        return usable ?? save({ ...createDefaultBoard(), id: randomUUID() });
+        const usable = first && (await makeUsable({ ...first.board, id: "" }, serialize(first.board)));
+        const saved = usable ?? (await save({ ...createDefaultBoard(), id: randomUUID() }));
+        await first?.saved();
+        return saved;
       }
       throw err;
     }

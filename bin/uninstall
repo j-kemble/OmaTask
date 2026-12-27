@@ -1,0 +1,6 @@
+#!/bin/sh
+# Removes the app, the widget, the service and the command. The board stays.
+set -eu
+root=$(cd "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd)
+[ ! -x "$root/app/uninstall" ] || "$root/app/uninstall"
+"$root/service/uninstall"
