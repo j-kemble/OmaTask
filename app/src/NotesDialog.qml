@@ -6,8 +6,6 @@ import QtQuick.Layouts
 Dialog {
     id: dlg
     anchors.centerIn: Overlay.overlay
-    width: Math.min(860, Math.max(580, Overlay.overlay ? Overlay.overlay.width * 0.78 : 760))
-    height: Math.min(620, Math.max(420, Overlay.overlay ? Overlay.overlay.height * 0.8 : 540))
     modal: true
     padding: 0
     width: Math.min(860, Math.max(580, Overlay.overlay ? Overlay.overlay.width - 80 : 760))

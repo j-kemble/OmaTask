@@ -6,10 +6,9 @@ import QtQuick.Layouts
 Dialog {
     id: dlg
     anchors.centerIn: Overlay.overlay
-    width: Math.min(480, Overlay.overlay ? Overlay.overlay.width - 48 : 480)
     modal: true
     title: qsTr("New task")
-    width: Math.min(440, Overlay.overlay ? Overlay.overlay.width - 48 : 440)
+    width: Math.min(480, Overlay.overlay ? Overlay.overlay.width - 48 : 480)
     Material.roundedScale: theme.radius
 
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.5) }
