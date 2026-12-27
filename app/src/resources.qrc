@@ -1,0 +1,24 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="SafeLabel.qml">SafeLabel.qml</file>
+        <file alias="AccentButton.qml">AccentButton.qml</file>
+        <file alias="DueDatePicker.qml">DueDatePicker.qml</file>
+        <file alias="TaskCard.qml">TaskCard.qml</file>
+        <file alias="BoardColumn.qml">BoardColumn.qml</file>
+        <file alias="BoardView.qml">BoardView.qml</file>
+        <file alias="TiledView.qml">TiledView.qml</file>
+        <file alias="TaskListView.qml">TaskListView.qml</file>
+        <file alias="ArchiveView.qml">ArchiveView.qml</file>
+        <file alias="TaskDetail.qml">TaskDetail.qml</file>
+        <file alias="ColumnEditorDialog.qml">ColumnEditorDialog.qml</file>
+        <file alias="PriorityEditorDialog.qml">PriorityEditorDialog.qml</file>
+        <file alias="ProjectEditorDialog.qml">ProjectEditorDialog.qml</file>
+        <file alias="NotesDialog.qml">NotesDialog.qml</file>
+        <file alias="QuickAddDialog.qml">QuickAddDialog.qml</file>
+        <file alias="ConflictDialog.qml">ConflictDialog.qml</file>
+        <file alias="taskview-app.svg">../share/taskview-app.svg</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+        <file alias="i18n/da.json">i18n/da.json</file>
+    </qresource>
+</RCC>

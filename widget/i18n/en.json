@@ -1,0 +1,20 @@
+{
+  "title": "Task View",
+  "status.offline": "Offline",
+  "offline.detail": "The Task View service is not running.",
+  "tooltip.offline": "Task View: service offline",
+  "summary.open": {
+    "one": "%1 open",
+    "other": "%1 open"
+  },
+  "summary.overdue": {
+    "one": "%1 overdue",
+    "other": "%1 overdue"
+  },
+  "summary.dueToday": {
+    "one": "%1 due today",
+    "other": "%1 due today"
+  },
+  "action.openBoard": "Open board",
+  "action.newTask": "New task"
+}

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Task View
+Name[da]=Task View
+Comment=Shared Kanban board, task list, and notes for you and your agents
+Comment[da]=Delt Kanban-tavle, opgaveliste og noter til dig og dine agenter
+Exec=taskview-app
+Icon=taskview-app
+Terminal=false
+Categories=Utility;Office;
+StartupWMClass=taskview-app

@@ -1,0 +1,20 @@
+{
+  "title": "Task View",
+  "status.offline": "Offline",
+  "offline.detail": "Task View-tjenesten kører ikke.",
+  "tooltip.offline": "Task View: tjenesten er offline",
+  "summary.open": {
+    "one": "%1 åben",
+    "other": "%1 åbne"
+  },
+  "summary.overdue": {
+    "one": "%1 forfalden",
+    "other": "%1 forfaldne"
+  },
+  "summary.dueToday": {
+    "one": "%1 forfalder i dag",
+    "other": "%1 forfalder i dag"
+  },
+  "action.openBoard": "Åbn tavle",
+  "action.newTask": "Ny opgave"
+}

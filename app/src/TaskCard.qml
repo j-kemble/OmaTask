@@ -1,0 +1,325 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+Rectangle {
+    id: card
+
+    required property var task
+    required property var hostWindow
+    property bool draggable: true
+    property bool isBeingDragged: hostWindow && hostWindow.dragTask && hostWindow.dragTask.id === task.id
+
+    readonly property var priorityObj: {
+        const _rev = backend.revision
+        return backend.priorityById(task.priority || "")
+    }
+    readonly property color priorityColor: priorityObj && priorityObj.tone
+        ? backend.toneColor(priorityObj.tone, theme.light, theme.colors)
+        : "transparent"
+    readonly property bool isDone: Boolean(task.completedAt)
+    readonly property bool isSelected: hostWindow && hostWindow.openTaskId === task.id
+    readonly property bool isHighlighted: backend.highlightedIds.indexOf(task.id) !== -1
+    readonly property var openBlockers: {
+        const _rev = backend.revision
+        return backend.openBlockersForTask(task.id)
+    }
+    readonly property int checkTotal: task.checklist ? task.checklist.length : 0
+    readonly property int checkDone: {
+        let n = 0
+        const items = task.checklist || []
+        for (let i = 0; i < items.length; ++i)
+            if (items[i].done) ++n
+        return n
+    }
+    readonly property int commentCount: task.comments ? task.comments.length : 0
+    readonly property int dueUrgency: task.dueDate ? backend.dueDateUrgency(task.dueDate) : 0
+
+    implicitHeight: contentCol.implicitHeight + 20
+    radius: Math.min(6, Math.max(2, theme.radius))
+    color: isSelected
+        ? Qt.tint(theme.background, Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.14))
+        : (cardHover.hovered ? Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06))
+                             : Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.03)))
+    border.width: isHighlighted || isSelected ? 1.5 : 1
+    border.color: isHighlighted ? theme.accent : (isSelected ? theme.accent : theme.colors.selection)
+    opacity: isBeingDragged ? 0.35 : (isDone ? 0.72 : 1.0)
+
+    Behavior on border.color { ColorAnimation { duration: 150 } }
+
+    HoverHandler { id: cardHover }
+
+    // Drag & click handler — preventStealing ensures drags win over ListView scroll.
+    MouseArea {
+        id: dragArea
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        preventStealing: card.draggable && backend.connected
+        property real pressX: 0
+        property real pressY: 0
+        property bool dragging: false
+
+        onPressed: function(mouse) {
+            if (mouse.button === Qt.RightButton) {
+                cardMenu.popup()
+                return
+            }
+            pressX = mouse.x
+            pressY = mouse.y
+            dragging = false
+        }
+
+        onPositionChanged: function(mouse) {
+            if (!(mouse.buttons & Qt.LeftButton) || !card.draggable || !backend.connected)
+                return
+            if (!dragging) {
+                const dx = mouse.x - pressX
+                const dy = mouse.y - pressY
+                if (Math.hypot(dx, dy) > 6) {
+                    dragging = true
+                    const pt = card.mapToItem(hostWindow.contentItem, mouse.x, mouse.y)
+                    hostWindow.startDrag(card.task, card, pt.x, pt.y, pressX, pressY)
+                }
+            }
+            if (dragging) {
+                const movePt = card.mapToItem(hostWindow.contentItem, mouse.x, mouse.y)
+                hostWindow.moveDrag(movePt.x, movePt.y)
+            }
+        }
+
+        onReleased: function(mouse) {
+            if (dragging) {
+                dragging = false
+                const endPt = card.mapToItem(hostWindow.contentItem, mouse.x, mouse.y)
+                hostWindow.finishDrag(endPt.x, endPt.y)
+            } else if (mouse.button === Qt.LeftButton) {
+                hostWindow.openTask(card.task.id)
+            }
+        }
+
+        onCanceled: {
+            if (dragging) {
+                dragging = false
+                hostWindow.cancelDrag()
+            }
+        }
+    }
+
+    ColumnLayout {
+        id: contentCol
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: 10
+        spacing: 6
+
+        // Top meta row: ID, priority badge, and overflow menu button.
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 6
+
+            Rectangle {
+                visible: Boolean(card.priorityObj && card.priorityObj.id)
+                Layout.preferredWidth: 8
+                Layout.preferredHeight: 8
+                radius: 4
+                color: card.priorityColor
+            }
+
+            SafeLabel {
+                text: card.task.id || ""
+                font.pixelSize: 11
+                color: theme.colors.muted
+            }
+
+            SafeLabel {
+                visible: Boolean(card.priorityObj && card.priorityObj.name)
+                text: card.priorityObj && card.priorityObj.name ? card.priorityObj.name : ""
+                font.pixelSize: 11
+                color: card.priorityColor
+                elide: Text.ElideRight
+                Layout.maximumWidth: 90
+            }
+
+            Item { Layout.fillWidth: true }
+
+            Rectangle {
+                visible: card.openBlockers.length > 0
+                implicitWidth: blockedLbl.implicitWidth + 10
+                implicitHeight: 18
+                radius: Math.min(4, theme.radius)
+                color: Qt.rgba(theme.colors.red.r, theme.colors.red.g, theme.colors.red.b, 0.18)
+
+                SafeLabel {
+                    id: blockedLbl
+                    anchors.centerIn: parent
+                    text: qsTr("Blocked")
+                    font.pixelSize: 10
+                    font.bold: true
+                    color: theme.colors.red
+                }
+            }
+
+            ToolButton {
+                text: "⋯"
+                implicitWidth: 24
+                implicitHeight: 22
+                padding: 0
+                focusPolicy: Qt.NoFocus
+                opacity: cardHover.hovered || cardMenu.opened ? 1.0 : 0.4
+                onClicked: cardMenu.popup()
+            }
+        }
+
+        // Title
+        SafeLabel {
+            Layout.fillWidth: true
+            text: card.task.title || ""
+            font.pixelSize: 13
+            font.weight: Font.Medium
+            font.strikeout: card.isDone
+            wrapMode: Text.Wrap
+            maximumLineCount: 3
+            elide: Text.ElideRight
+        }
+
+        // Labels & project pills
+        Flow {
+            Layout.fillWidth: true
+            spacing: 4
+            visible: (card.task.project && card.task.project.name) || (card.task.labels && card.task.labels.length > 0)
+
+            Rectangle {
+                visible: Boolean(card.task.project && card.task.project.name)
+                implicitWidth: projLbl.implicitWidth + 10
+                implicitHeight: 20
+                radius: Math.min(4, theme.radius)
+                color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16)
+
+                SafeLabel {
+                    id: projLbl
+                    anchors.centerIn: parent
+                    text: card.task.project && card.task.project.name ? card.task.project.name : ""
+                    font.pixelSize: 11
+                    color: theme.accent
+                }
+            }
+
+            Repeater {
+                model: card.task.labels || []
+                delegate: Rectangle {
+                    required property string modelData
+                    implicitWidth: tagLbl.implicitWidth + 10
+                    implicitHeight: 20
+                    radius: Math.min(4, theme.radius)
+                    color: theme.colors.selection
+
+                    SafeLabel {
+                        id: tagLbl
+                        anchors.centerIn: parent
+                        text: "#" + modelData
+                        font.pixelSize: 11
+                        color: theme.foreground
+                    }
+                }
+            }
+        }
+
+        // Bottom meta row: due date, checklist, comments, assignee
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            visible: Boolean(card.task.dueDate) || card.checkTotal > 0 || card.commentCount > 0 || Boolean(card.task.assignee && card.task.assignee.name)
+
+            SafeLabel {
+                visible: Boolean(card.task.dueDate)
+                text: {
+                    const _lang = translator.language
+                    return card.task.dueDate ? backend.formatDueDate(card.task.dueDate) : ""
+                }
+                font.pixelSize: 11
+                color: card.isDone ? theme.colors.muted
+                     : (card.dueUrgency === 2 ? theme.colors.red
+                     : (card.dueUrgency === 1 ? theme.colors.yellow : theme.colors.muted))
+            }
+
+            SafeLabel {
+                visible: card.checkTotal > 0
+                text: "☑ " + card.checkDone + "/" + card.checkTotal
+                font.pixelSize: 11
+                color: card.checkDone === card.checkTotal && card.checkTotal > 0 ? theme.colors.green : theme.colors.muted
+            }
+
+            SafeLabel {
+                visible: card.commentCount > 0
+                text: "💬 " + card.commentCount
+                font.pixelSize: 11
+                color: theme.colors.muted
+            }
+
+            Item { Layout.fillWidth: true }
+
+            SafeLabel {
+                visible: Boolean(card.task.assignee && card.task.assignee.name)
+                text: card.task.assignee && card.task.assignee.name ? "@" + card.task.assignee.name : ""
+                font.pixelSize: 11
+                color: theme.colors.muted
+                elide: Text.ElideRight
+                Layout.maximumWidth: 110
+            }
+        }
+    }
+
+    Menu {
+        id: cardMenu
+        Material.roundedScale: theme.radius
+
+        MenuItem {
+            text: qsTr("Open details")
+            onTriggered: hostWindow.openTask(card.task.id)
+        }
+        MenuItem {
+            text: card.isDone ? qsTr("Reopen") : qsTr("Mark done")
+            enabled: backend.connected && backend.canToggleDone(card.task.id)
+            onTriggered: backend.toggleTaskDone(card.task.id)
+        }
+        MenuSeparator {}
+        MenuItem {
+            text: qsTr("Move to top")
+            enabled: backend.connected
+            onTriggered: backend.moveTask(card.task.id, card.task.columnId, "top")
+        }
+        MenuItem {
+            text: qsTr("Move to bottom")
+            enabled: backend.connected
+            onTriggered: backend.moveTask(card.task.id, card.task.columnId, "bottom")
+        }
+        Menu {
+            id: moveColSubMenu
+            title: qsTr("Move to column")
+            enabled: backend.connected
+            Instantiator {
+                model: backend.columns
+                delegate: MenuItem {
+                    required property var modelData
+                    text: modelData.name
+                    enabled: modelData.id !== card.task.columnId
+                    onTriggered: backend.moveTask(card.task.id, modelData.id, modelData.done ? "top" : "bottom")
+                }
+                onObjectAdded: (index, object) => moveColSubMenu.insertItem(index, object)
+                onObjectRemoved: (index, object) => moveColSubMenu.removeItem(object)
+            }
+        }
+        MenuSeparator {}
+        MenuItem {
+            text: qsTr("Copy ID")
+            onTriggered: backend.copyToClipboard(card.task.id)
+        }
+        MenuItem {
+            text: qsTr("Archive")
+            enabled: backend.connected
+            onTriggered: backend.archiveTasks([card.task.id])
+        }
+    }
+}
