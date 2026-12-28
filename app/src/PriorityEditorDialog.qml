@@ -17,6 +17,9 @@ Dialog {
     property string newTone: "accent"
     // The priority whose deletion waits for a second click. It also leaves every task that has it.
     property string confirmingId: ""
+    readonly property int rowHeight: 44
+    readonly property int rowSpacing: 6
+    readonly property int maxListHeight: 300
 
     onOpened: confirmingId = ""
 
@@ -40,21 +43,25 @@ Dialog {
         }
 
         ListView {
-            id: prioList
+            objectName: "priorityList"
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(300, Math.max(80, backend.priorities.length * 44 + Math.max(0, backend.priorities.length - 1) * 6))
+            Layout.preferredHeight: Math.min(dlg.maxListHeight, Math.max(80, backend.priorities.length * dlg.rowHeight + Math.max(0, backend.priorities.length - 1) * dlg.rowSpacing))
             clip: true
-            spacing: 6
+            spacing: dlg.rowSpacing
             model: backend.priorities
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: ScrollBar {
+                objectName: "priorityListScrollBar"
+                policy: ScrollBar.AsNeeded
+            }
 
             delegate: Rectangle {
                 id: pRow
+                objectName: "priorityRow"
                 required property var modelData
                 required property int index
                 readonly property bool confirming: dlg.confirmingId === modelData.id
                 width: ListView.view.width
-                height: 44
+                height: dlg.rowHeight
                 radius: Math.min(6, theme.radius)
                 color: Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.03))
                 border.width: 1
@@ -142,6 +149,7 @@ Dialog {
                         onClicked: backend.movePriority(pRow.modelData.id, pRow.index + 1)
                     }
                     ToolButton {
+                        objectName: "priorityDeleteButton"
                         visible: !pRow.confirming
                         text: "×"
                         enabled: backend.connected
@@ -153,6 +161,7 @@ Dialog {
                         onClicked: dlg.confirmingId = pRow.modelData.id
                     }
                     Button {
+                        objectName: "priorityConfirmDelete"
                         visible: pRow.confirming
                         text: qsTr("Confirm delete")
                         enabled: backend.connected
@@ -166,6 +175,7 @@ Dialog {
                         }
                     }
                     Button {
+                        objectName: "priorityCancelDelete"
                         visible: pRow.confirming
                         text: qsTr("Cancel")
                         flat: true
@@ -194,8 +204,10 @@ Dialog {
                 border.color: theme.foreground
                 MouseArea {
                     id: newDotMouse
+                    objectName: "newPriorityDotMouse"
                     anchors.fill: parent
                     hoverEnabled: true
+                    enabled: backend.connected
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
                         var tones = backend.tones

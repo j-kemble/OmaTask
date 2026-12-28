@@ -1319,34 +1319,181 @@ private slots:
         QVERIFY(dialog);
         QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
         QTRY_VERIFY(w.isOpen("priorityEditor"));
-        QTest::qWait(150);
 
-        QList<QQuickItem *> fields;
-        std::function<void(QQuickItem *)> collect = [&](QQuickItem *root) {
-            if (!root)
-                return;
-            if (root->objectName() == "priorityNameField" && root->isVisible())
-                fields << root;
-            for (QQuickItem *child : root->childItems())
-                collect(child);
+        auto collectRows = [&] {
+            QList<QQuickItem *> rows;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *root) {
+                if (!root)
+                    return;
+                if (root->objectName() == "priorityRow" && root->isVisible())
+                    rows << root;
+                for (QQuickItem *child : root->childItems())
+                    walk(child);
+            };
+            walk(w.window->contentItem());
+            return rows;
         };
-        collect(w.window->contentItem());
-        QCOMPARE(fields.size(), app.backend.priorities().size());
-        for (QQuickItem *field : fields) {
-            QQuickItem *row = field->parentItem();
-            QVERIFY(row);
-            QQuickItem *card = row->parentItem();
-            QVERIFY(card);
-            QVERIFY2(field->height() <= card->height(),
-                     qPrintable(QString("field height %1 exceeds row height %2")
-                                    .arg(field->height())
+
+        auto isRowLaidOut = [](QQuickItem *card) {
+            if (!card || card->width() <= 0 || card->height() <= 0)
+                return false;
+            QQuickItem *field = item(card, "priorityNameField");
+            return field && field->isVisible() && field->width() > 0 && field->height() > 0;
+        };
+
+        auto allRowsLaidOut = [&](const QList<QQuickItem *> &rows) {
+            for (QQuickItem *card : rows) {
+                if (!isRowLaidOut(card))
+                    return false;
+            }
+            return true;
+        };
+
+        auto checkInCard = [](QQuickItem *card, QQuickItem *child, const char *label, QRectF *outRect = nullptr) {
+            const QRectF rect = child->mapRectToItem(card, QRectF(0, 0, child->width(), child->height()));
+            if (outRect)
+                *outRect = rect;
+            QVERIFY2(rect.width() > 0 && rect.height() > 0,
+                     qPrintable(QString("%1 has non-positive size %2x%3").arg(label).arg(rect.width()).arg(rect.height())));
+            QVERIFY2(rect.top() >= -0.5 && rect.bottom() <= card->height() + 0.5,
+                     qPrintable(QString("%1 vertical [%2, %3] overflows card height %4")
+                                    .arg(label)
+                                    .arg(rect.top())
+                                    .arg(rect.bottom())
                                     .arg(card->height())));
-            QVERIFY2(field->y() >= 0 && field->y() + field->height() <= row->height() + 0.5,
-                     qPrintable(QString("field [%1, %2] overflows row height %3")
-                                    .arg(field->y())
-                                    .arg(field->y() + field->height())
-                                    .arg(row->height())));
+            QVERIFY2(rect.left() >= -0.5 && rect.right() <= card->width() + 0.5,
+                     qPrintable(QString("%1 horizontal [%2, %3] overflows card width %4")
+                                    .arg(label)
+                                    .arg(rect.left())
+                                    .arg(rect.right())
+                                    .arg(card->width())));
+        };
+
+        auto verifyRowFits = [&](QQuickItem *card, bool confirming) {
+            QQuickItem *field = item(card, "priorityNameField");
+            QVERIFY(field && field->isVisible());
+            QRectF fieldRect;
+            checkInCard(card, field, "priorityNameField", &fieldRect);
+            if (QTest::currentTestFailed())
+                return;
+            QVERIFY2(fieldRect.width() >= 60.0,
+                     qPrintable(QString("priorityNameField squeezed to width %1").arg(fieldRect.width())));
+
+            QQuickItem *deleteBtn = item(card, "priorityDeleteButton");
+            QQuickItem *confirmBtn = item(card, "priorityConfirmDelete");
+            QQuickItem *cancelBtn = item(card, "priorityCancelDelete");
+            QVERIFY(deleteBtn && confirmBtn && cancelBtn);
+
+            if (confirming) {
+                QVERIFY(!deleteBtn->isVisible());
+                QVERIFY(confirmBtn->isVisible());
+                QVERIFY(cancelBtn->isVisible());
+                QRectF confirmRect;
+                QRectF cancelRect;
+                checkInCard(card, confirmBtn, "priorityConfirmDelete", &confirmRect);
+                checkInCard(card, cancelBtn, "priorityCancelDelete", &cancelRect);
+                if (QTest::currentTestFailed())
+                    return;
+                QVERIFY2(fieldRect.right() <= confirmRect.left() + 0.5,
+                         qPrintable(QString("field right %1 overlaps confirm left %2")
+                                        .arg(fieldRect.right())
+                                        .arg(confirmRect.left())));
+                QVERIFY2(confirmRect.right() <= cancelRect.left() + 0.5,
+                         qPrintable(QString("confirm right %1 overlaps cancel left %2")
+                                        .arg(confirmRect.right())
+                                        .arg(cancelRect.left())));
+            } else {
+                QVERIFY(deleteBtn->isVisible());
+                QVERIFY(!confirmBtn->isVisible());
+                QVERIFY(!cancelBtn->isVisible());
+                QRectF deleteRect;
+                checkInCard(card, deleteBtn, "priorityDeleteButton", &deleteRect);
+                if (QTest::currentTestFailed())
+                    return;
+                QVERIFY2(fieldRect.right() <= deleteRect.left() + 0.5,
+                         qPrintable(QString("field right %1 overlaps delete left %2")
+                                        .arg(fieldRect.right())
+                                        .arg(deleteRect.left())));
+            }
+        };
+
+        // 1. Default non-scrolling state: wait for delegates and layout to settle.
+        QTRY_VERIFY([&] {
+            const auto rows = collectRows();
+            return rows.size() == app.backend.priorities().size() && allRowsLaidOut(rows);
+        }());
+
+        QQuickItem *list = item(w.window->contentItem(), "priorityList");
+        QQuickItem *scrollBar = item(w.window->contentItem(), "priorityListScrollBar");
+        QVERIFY(list && scrollBar);
+        QTRY_VERIFY(list->height() > 0 && list->height() < 300.0);
+        QVERIFY(list->property("contentHeight").toReal() <= list->height() + 0.5);
+
+        const auto initialRows = collectRows();
+        QCOMPARE(initialRows.size(), app.backend.priorities().size());
+        for (QQuickItem *card : initialRows) {
+            verifyRowFits(card, false);
+            if (QTest::currentTestFailed())
+                return;
         }
+
+        // 2. Confirming state: Confirm delete + Cancel replace tool buttons without squeezing or clipping.
+        QQuickItem *firstRow = initialRows.first();
+        QQuickItem *deleteBtn = item(firstRow, "priorityDeleteButton");
+        QVERIFY(deleteBtn);
+        QVERIFY(QMetaObject::invokeMethod(deleteBtn, "clicked"));
+        QTRY_VERIFY([&] {
+            QQuickItem *confirmBtn = item(firstRow, "priorityConfirmDelete");
+            QQuickItem *cancelBtn = item(firstRow, "priorityCancelDelete");
+            QQuickItem *field = item(firstRow, "priorityNameField");
+            return confirmBtn && confirmBtn->isVisible() && confirmBtn->width() > 0 && confirmBtn->x() > 0
+                && cancelBtn && cancelBtn->isVisible() && cancelBtn->width() > 0 && cancelBtn->x() > 0
+                && field && field->width() > 0;
+        }());
+        verifyRowFits(firstRow, true);
+        if (QTest::currentTestFailed())
+            return;
+
+        QQuickItem *cancelBtn = item(firstRow, "priorityCancelDelete");
+        QVERIFY(cancelBtn);
+        QVERIFY(QMetaObject::invokeMethod(cancelBtn, "clicked"));
+        QTRY_VERIFY(!cancelBtn->isVisible());
+
+        // 3. Overflow state (>6 priorities): ListView caps at 300px and engages vertical ScrollBar.
+        QJsonArray manyPriorities;
+        for (int i = 0; i < 8; ++i) {
+            manyPriorities.append(QJsonObject{
+                {"id", QString("prio-%1").arg(i + 1)},
+                {"formerIds", QJsonArray{}},
+                {"name", QString("Priority %1").arg(i + 1)},
+                {"tone", "accent"},
+            });
+        }
+        app.service.board.insert("revision", app.service.board.value("revision").toInt() + 1);
+        app.service.board.insert("priorities", manyPriorities);
+        app.service.pushBoard();
+
+        QTRY_COMPARE(app.backend.priorities().size(), 8);
+        QTRY_VERIFY(list->height() >= 299.5 && list->height() <= 300.5);
+        QTRY_VERIFY(list->property("contentHeight").toReal() > list->height() + 0.5);
+        QTRY_VERIFY(scrollBar->property("size").toReal() > 0.0 && scrollBar->property("size").toReal() < 1.0);
+        QTRY_VERIFY(scrollBar->isVisible());
+        QTRY_VERIFY([&] {
+            const auto rows = collectRows();
+            return rows.size() >= 6 && allRowsLaidOut(rows);
+        }());
+        for (QQuickItem *card : collectRows()) {
+            verifyRowFits(card, false);
+            if (QTest::currentTestFailed())
+                return;
+        }
+
+        // 4. Disconnected state: new-priority tone picker is disabled just like existing rows.
+        QQuickItem *newDotMouse = item(w.window->contentItem(), "newPriorityDotMouse");
+        QVERIFY(newDotMouse);
+        QVERIFY(newDotMouse->property("enabled").toBool());
+        QVERIFY(app.goOffline());
+        QVERIFY(!newDotMouse->property("enabled").toBool());
 
         QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
         QTRY_VERIFY(!dialog->property("visible").toBool());
