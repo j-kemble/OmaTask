@@ -361,26 +361,46 @@ Item {
         }
     }
 
-    // Intercept Ctrl+Shift+Wheel above column ListViews to scroll horizontally across windows.
-    Item {
+    // Intercept Ctrl+Shift+Wheel above column ListViews (handles vertical, Shift-swapped horizontal, and high-res wheels).
+    MouseArea {
+        id: wheelOverlay
         anchors.fill: stripFlick
         z: 50
+        acceptedButtons: Qt.NoButton
+        hoverEnabled: false
 
-        WheelHandler {
-            acceptedModifiers: Qt.ControlModifier | Qt.ShiftModifier
-            onWheel: function(event) {
-                // Wayland/X11 may swap vertical wheel into x when Shift is held.
-                const dy = event.angleDelta.y
-                const dx = event.angleDelta.x
-                const delta = Math.abs(dy) >= Math.abs(dx) ? dy : dx
-                if (delta === 0) {
-                    event.accepted = false
-                    return
-                }
-                event.accepted = true
-                scrollAnim.stop()
-                const step = -delta * 1.5
-                stripFlick.contentX = Math.max(0, Math.min(tiledRoot.maxScrollX(), stripFlick.contentX + step))
+        property real wheelAccum: 0
+
+        Timer {
+            id: wheelResetTimer
+            interval: 250
+            onTriggered: wheelOverlay.wheelAccum = 0
+        }
+
+        onWheel: function(wheel) {
+            if (!((wheel.modifiers & Qt.ControlModifier) && (wheel.modifiers & Qt.ShiftModifier))) {
+                wheel.accepted = false
+                return
+            }
+            const dy = wheel.angleDelta.y !== 0 ? wheel.angleDelta.y : wheel.pixelDelta.y * 3
+            const dx = wheel.angleDelta.x !== 0 ? wheel.angleDelta.x : wheel.pixelDelta.x * 3
+            const delta = Math.abs(dy) >= Math.abs(dx) ? dy : dx
+            if (delta === 0) {
+                wheel.accepted = false
+                return
+            }
+            wheel.accepted = true
+            if ((wheelOverlay.wheelAccum > 0 && delta < 0) || (wheelOverlay.wheelAccum < 0 && delta > 0))
+                wheelOverlay.wheelAccum = 0
+            wheelOverlay.wheelAccum += delta
+            wheelResetTimer.restart()
+            while (wheelOverlay.wheelAccum <= -120) {
+                wheelOverlay.wheelAccum += 120
+                tiledRoot.focusRight()
+            }
+            while (wheelOverlay.wheelAccum >= 120) {
+                wheelOverlay.wheelAccum -= 120
+                tiledRoot.focusLeft()
             }
         }
     }

@@ -2392,25 +2392,39 @@ private slots:
             QCoreApplication::sendEvent(w.window, &ev);
         };
 
-        // Unmodified wheel must not scroll horizontally.
+        // Unmodified wheel must not shift focus or scroll horizontally.
+        QQuickItem *tiledView = item(w.window->contentItem(), "tiledView");
+        QVERIFY(tiledView);
+        QCOMPARE(tiledView->property("effectiveFocusedId").toString(), QString("todo"));
         sendWheel(QPoint(0, -120), Qt::NoModifier);
         QTest::qWait(50);
+        QCOMPARE(tiledView->property("effectiveFocusedId").toString(), QString("todo"));
         QCOMPARE(strip->property("contentX").toReal(), 0.0);
 
-        // Ctrl+Shift + vertical wheel scrolls right.
+        // Ctrl+Shift + vertical wheel down focuses next column ("in-progress").
         const Qt::KeyboardModifiers mods = Qt::ControlModifier | Qt::ShiftModifier;
         sendWheel(QPoint(0, -120), mods);
-        QTRY_VERIFY(strip->property("contentX").toReal() > 0.0);
-        const qreal afterFirst = strip->property("contentX").toReal();
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("in-progress"));
 
-        // Axis-swapped horizontal wheel (Shift on Wayland/X11) also scrolls right.
+        // Axis-swapped horizontal wheel (Shift on Wayland/X11) focuses "done" and scrolls right.
         sendWheel(QPoint(-120, 0), mods);
-        QTRY_VERIFY(strip->property("contentX").toReal() > afterFirst);
-        const qreal afterSecond = strip->property("contentX").toReal();
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("done"));
+        QTRY_VERIFY(strip->property("contentX").toReal() > 0.0);
 
-        // Opposite vertical wheel scrolls back left.
-        sendWheel(QPoint(0, 240), mods);
-        QTRY_VERIFY(strip->property("contentX").toReal() < afterSecond);
+        // Two half-notches accumulate to focus "review".
+        sendWheel(QPoint(-60, 0), mods);
+        QTest::qWait(20);
+        QCOMPARE(w.window->property("focusedColumnId").toString(), QString("done"));
+        sendWheel(QPoint(-60, 0), mods);
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("review"));
+
+        // Opposite vertical wheel scrolls back left to "done".
+        sendWheel(QPoint(0, 120), mods);
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("done"));
+
+        // Opposite axis-swapped horizontal wheel scrolls back left to "in-progress".
+        sendWheel(QPoint(120, 0), mods);
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("in-progress"));
 
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }

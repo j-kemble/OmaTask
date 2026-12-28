@@ -118,27 +118,29 @@ Item {
         }
     }
 
-    // Intercept Ctrl+Shift+Wheel above column ListViews to scroll horizontally across columns.
-    Item {
+    // Intercept Ctrl+Shift+Wheel above column ListViews (handles vertical, Shift-swapped horizontal, and high-res wheels).
+    MouseArea {
         anchors.fill: hScroll
         z: 50
+        acceptedButtons: Qt.NoButton
+        hoverEnabled: false
 
-        WheelHandler {
-            acceptedModifiers: Qt.ControlModifier | Qt.ShiftModifier
-            onWheel: function(event) {
-                // Wayland/X11 may swap vertical wheel into x when Shift is held.
-                const dy = event.angleDelta.y
-                const dx = event.angleDelta.x
-                const delta = Math.abs(dy) >= Math.abs(dx) ? dy : dx
-                if (delta === 0) {
-                    event.accepted = false
-                    return
-                }
-                event.accepted = true
-                const maxX = Math.max(0, boardRoot.totalContentWidth - hScroll.width)
-                const step = -delta * 1.5
-                hScroll.contentX = Math.max(0, Math.min(maxX, hScroll.contentX + step))
+        onWheel: function(wheel) {
+            if (!((wheel.modifiers & Qt.ControlModifier) && (wheel.modifiers & Qt.ShiftModifier))) {
+                wheel.accepted = false
+                return
             }
+            const dy = wheel.angleDelta.y !== 0 ? wheel.angleDelta.y : wheel.pixelDelta.y * 3
+            const dx = wheel.angleDelta.x !== 0 ? wheel.angleDelta.x : wheel.pixelDelta.x * 3
+            const delta = Math.abs(dy) >= Math.abs(dx) ? dy : dx
+            if (delta === 0) {
+                wheel.accepted = false
+                return
+            }
+            wheel.accepted = true
+            const maxX = Math.max(0, boardRoot.totalContentWidth - hScroll.width)
+            const step = -delta * 1.5
+            hScroll.contentX = Math.max(0, Math.min(maxX, hScroll.contentX + step))
         }
     }
 }
