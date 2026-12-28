@@ -8,6 +8,12 @@ Dialog {
     anchors.centerIn: Overlay.overlay
     modal: true
     padding: 0
+    topPadding: 0
+    bottomPadding: 0
+    leftPadding: 0
+    rightPadding: 0
+    header: null
+    footer: null
     width: Math.min(860, Math.max(580, Overlay.overlay ? Overlay.overlay.width - 80 : 760))
     height: Math.min(620, Math.max(420, Overlay.overlay ? Overlay.overlay.height - 80 : 540))
     Material.roundedScale: theme.radius
@@ -159,41 +165,171 @@ Dialog {
 
         ColumnLayout {
             anchors.fill: parent
+            anchors.margins: 1
             spacing: 0
 
         // Top bar
-        RowLayout {
+        Rectangle {
+            id: notesHeader
+            objectName: "notesHeader"
             Layout.fillWidth: true
-            Layout.margins: 10
-            spacing: 8
+            Layout.preferredHeight: 52
+            color: Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.03))
 
-            ToolButton {
-                text: dlg.listHidden ? "☰" : "◧"
-                implicitWidth: 30
-                implicitHeight: 30
-                focusPolicy: Qt.NoFocus
-                onClicked: dlg.listHidden = !dlg.listHidden
-            }
-            SafeLabel {
-                Layout.fillWidth: true
-                text: qsTr("Notes")
-                font.pixelSize: 16
-                font.bold: true
-            }
-            AccentButton {
-                text: qsTr("New note")
-                enabled: backend.connected
-                onClicked: {
-                    dlg.flushNoteSave()
-                    backend.createNote("", "")
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 10
+
+                Button {
+                    id: sidebarToggleBtn
+                    objectName: "notesSidebarToggle"
+                    implicitWidth: 32
+                    implicitHeight: 32
+                    padding: 0
+                    topInset: 0
+                    bottomInset: 0
+                    leftInset: 0
+                    rightInset: 0
+                    focusPolicy: Qt.NoFocus
+                    Layout.alignment: Qt.AlignVCenter
+                    Material.roundedScale: theme.radius
+                    ToolTip.visible: hovered
+                    ToolTip.text: dlg.listHidden ? qsTr("Show notes list") : qsTr("Hide notes list")
+                    onClicked: dlg.listHidden = !dlg.listHidden
+
+                    background: Rectangle {
+                        radius: Math.min(6, theme.radius)
+                        border.width: 1
+                        border.color: theme.colors.selection
+                        color: sidebarToggleBtn.down
+                            ? theme.colors.selection
+                            : (sidebarToggleBtn.hovered
+                                ? Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08))
+                                : "transparent")
+                    }
+
+                    contentItem: Item {
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 14
+                            height: 12
+                            radius: 2
+                            color: "transparent"
+                            border.width: 1.5
+                            border.color: theme.foreground
+
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.top: parent.top
+                                anchors.bottom: parent.bottom
+                                anchors.margins: 1
+                                width: 4
+                                color: dlg.listHidden
+                                    ? "transparent"
+                                    : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.45)
+                            }
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.leftMargin: 5
+                                anchors.top: parent.top
+                                anchors.bottom: parent.bottom
+                                width: 1
+                                color: theme.foreground
+                            }
+                        }
+                    }
                 }
-            }
-            ToolButton {
-                text: "✕"
-                implicitWidth: 30
-                implicitHeight: 30
-                focusPolicy: Qt.NoFocus
-                onClicked: dlg.close()
+
+                SafeLabel {
+                    objectName: "notesTitleLabel"
+                    text: qsTr("Notes")
+                    font.pixelSize: 15
+                    font.bold: true
+                    Layout.alignment: Qt.AlignVCenter
+                }
+
+                Rectangle {
+                    objectName: "notesCountBadge"
+                    implicitWidth: noteCountLbl.implicitWidth + 12
+                    implicitHeight: 20
+                    radius: Math.min(10, Math.max(4, theme.radius))
+                    color: theme.colors.selection
+                    Layout.alignment: Qt.AlignVCenter
+
+                    SafeLabel {
+                        id: noteCountLbl
+                        anchors.centerIn: parent
+                        text: String(backend.notes.length)
+                        font.pixelSize: 11
+                        color: theme.foreground
+                    }
+                }
+
+                Item { Layout.fillWidth: true }
+
+                AccentButton {
+                    objectName: "notesNewButton"
+                    text: qsTr("New note")
+                    enabled: backend.connected
+                    topInset: 0
+                    bottomInset: 0
+                    leftInset: 0
+                    rightInset: 0
+                    implicitHeight: 32
+                    Layout.alignment: Qt.AlignVCenter
+                    onClicked: {
+                        dlg.flushNoteSave()
+                        backend.createNote("", "")
+                    }
+                }
+
+                Button {
+                    id: closeBtn
+                    objectName: "notesCloseButton"
+                    implicitWidth: 32
+                    implicitHeight: 32
+                    padding: 0
+                    topInset: 0
+                    bottomInset: 0
+                    leftInset: 0
+                    rightInset: 0
+                    focusPolicy: Qt.NoFocus
+                    Layout.alignment: Qt.AlignVCenter
+                    Material.roundedScale: theme.radius
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Close")
+                    onClicked: dlg.close()
+
+                    background: Rectangle {
+                        radius: Math.min(6, theme.radius)
+                        color: closeBtn.down
+                            ? theme.colors.selection
+                            : (closeBtn.hovered
+                                ? Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08))
+                                : "transparent")
+                    }
+
+                    contentItem: Item {
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 12
+                            height: 1.5
+                            radius: 0.75
+                            rotation: 45
+                            color: theme.foreground
+                        }
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 12
+                            height: 1.5
+                            radius: 0.75
+                            rotation: -45
+                            color: theme.foreground
+                        }
+                    }
+                }
             }
         }
 

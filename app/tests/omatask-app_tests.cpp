@@ -2528,6 +2528,63 @@ private slots:
 
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
+
+    void notesDialogHeaderAlignsCleanly() {
+        Connected app;
+        QVERIFY(app.start());
+        Window w(app);
+        QVERIFY(w.isShown());
+
+        QObject *notes = w.find("notesDialog");
+        QVERIFY(notes);
+        QVERIFY(QMetaObject::invokeMethod(notes, "open"));
+        QTRY_VERIFY(w.isOpen("notesDialog"));
+
+        QQuickItem *header = item(w.window->contentItem(), "notesHeader");
+        QQuickItem *toggleBtn = item(w.window->contentItem(), "notesSidebarToggle");
+        QQuickItem *titleLbl = item(w.window->contentItem(), "notesTitleLabel");
+        QQuickItem *countBadge = item(w.window->contentItem(), "notesCountBadge");
+        QQuickItem *newBtn = item(w.window->contentItem(), "notesNewButton");
+        QQuickItem *closeBtn = item(w.window->contentItem(), "notesCloseButton");
+        QVERIFY(header && toggleBtn && titleLbl && countBadge && newBtn && closeBtn);
+
+        QTRY_VERIFY(qAbs(header->height() - 52.0) < 0.5 && newBtn->width() > 0.0);
+        const qreal centerY = header->height() / 2.0;
+
+        QList<QPair<QString, QRectF>> rects;
+        for (const auto &entry : QList<QPair<const char *, QQuickItem *>>{
+                 {"toggle", toggleBtn}, {"title", titleLbl}, {"count", countBadge},
+                 {"new", newBtn}, {"close", closeBtn}}) {
+            QQuickItem *ctrl = entry.second;
+            QVERIFY2(ctrl->isVisible(), entry.first);
+            const QRectF r = ctrl->mapRectToItem(header, QRectF(0, 0, ctrl->width(), ctrl->height()));
+            QVERIFY2(r.width() > 0.0 && r.height() > 0.0, entry.first);
+            QVERIFY2(r.left() >= -0.5 && r.right() <= header->width() + 0.5,
+                     qPrintable(QString("%1 horizontal [%2, %3] outside header width %4")
+                                    .arg(entry.first).arg(r.left()).arg(r.right()).arg(header->width())));
+            QVERIFY2(qAbs(r.center().y() - centerY) <= 2.0,
+                     qPrintable(QString("%1 centerY %2 misaligned from header centerY %3")
+                                    .arg(entry.first).arg(r.center().y()).arg(centerY)));
+            rects << qMakePair(QString::fromLatin1(entry.first), r);
+        }
+        std::sort(rects.begin(), rects.end(), [](const auto &a, const auto &b) {
+            return a.second.left() < b.second.left();
+        });
+        for (int i = 1; i < rects.size(); ++i) {
+            QVERIFY2(rects[i - 1].second.right() <= rects[i].second.left() + 0.5,
+                     qPrintable(QString("%1 overlaps %2").arg(rects[i - 1].first, rects[i].first)));
+        }
+
+        QVERIFY(!notes->property("listHidden").toBool());
+        QVERIFY(QMetaObject::invokeMethod(toggleBtn, "clicked"));
+        QTRY_VERIFY(notes->property("listHidden").toBool());
+        QVERIFY(QMetaObject::invokeMethod(toggleBtn, "clicked"));
+        QTRY_VERIFY(!notes->property("listHidden").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(closeBtn, "clicked"));
+        QTRY_VERIFY(!notes->property("visible").toBool());
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
 };
 
 QTEST_MAIN(OmaTaskTests)
