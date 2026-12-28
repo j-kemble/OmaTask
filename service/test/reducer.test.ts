@@ -499,12 +499,23 @@ describe("values changed in the app", () => {
     expect(deleted.board).toMatchObject({ projects: [], tasks: [{ project: null }] });
   });
 
-  it("stores normalized absolute project paths and rejects aliases of an existing folder", () => {
+  it("stores absolute project paths and rejects lexical equivalents", () => {
     const op = boardOpSchema.parse({ type: "project.create", name: "One", path: "/work/a/../b/" });
     const { board } = run(createDefaultBoard(), op);
     expect(board.projects[0]?.path).toBe("/work/b");
     expect(() => run(board, { type: "project.create", name: "Two", path: "/work/./b" }))
       .toThrow(/already uses the folder/);
+  });
+
+  it("ignores relative legacy folders and rejects NUL in a new path", () => {
+    const board = {
+      ...createDefaultBoard(),
+      projects: [{ id: "legacy", name: "Legacy", path: "." }],
+    };
+    expect(run(board, { type: "project.create", name: "Current", path: process.cwd() }).board.projects)
+      .toHaveLength(2);
+    expect(boardOpSchema.safeParse({ type: "project.create", name: "Bad", path: "/bad\0path" }).success)
+      .toBe(false);
   });
 });
 

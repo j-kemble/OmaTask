@@ -13,7 +13,7 @@ import {
   type Task,
 } from "./model";
 import type { BoardOp, Placement, TaskFields } from "./ops";
-import { normalizeProjectPath } from "./paths";
+import { isProjectPath, normalizeProjectPath } from "./paths";
 
 export interface OpContext {
   actor: Actor;
@@ -66,12 +66,12 @@ function findProject(board: Board, projectId: string): BoardProject {
 /** Two projects with one name, or one folder, could not be told apart in a terminal. */
 function checkProject(others: readonly BoardProject[], next: BoardProject): void {
   const name = next.name.toLowerCase();
+  const folder = isProjectPath(next.path) ? normalizeProjectPath(next.path) : null;
   for (const other of others) {
     if (other.name.trim().toLowerCase() === name) {
       throw new BoardError(`There is already a project named "${other.name}"`);
     }
-    if (next.path !== null && other.path !== null &&
-        normalizeProjectPath(other.path) === normalizeProjectPath(next.path)) {
+    if (folder !== null && isProjectPath(other.path) && normalizeProjectPath(other.path) === folder) {
       throw new BoardError(`The project "${other.name}" already uses the folder ${next.path}`);
     }
   }

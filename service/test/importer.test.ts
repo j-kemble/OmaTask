@@ -88,6 +88,31 @@ it("imports once, leaves the source alone, and keeps task numbers", async () => 
   await store.close();
 });
 
+it("imports projects and tasks when source folders are relative or contain NUL", async () => {
+  await fs.writeFile(source, JSON.stringify({
+    ...pluginBoard(),
+    projects: [{ id: "relative", name: "Relative", path: "." }],
+  }));
+  await fs.writeFile(path.join(home, "paseo", "projects", "projects.json"), JSON.stringify([
+    { projectId: "cwd", rootPath: process.cwd(), displayName: "Current" },
+    { projectId: "invalid", rootPath: "/bad\0path", displayName: "Invalid" },
+  ]));
+  const store = await open();
+  try {
+    expect(store.snapshot()).toMatchObject({
+      tasks: [{ title: "From Paseo" }],
+      projects: [
+        { id: "relative", path: null },
+        { id: "p1", path: null },
+        { id: "cwd", path: process.cwd() },
+        { id: "invalid", path: null },
+      ],
+    });
+  } finally {
+    await store.close();
+  }
+});
+
 it("starts with an empty board when there is nothing to import, and imports later never", async () => {
   let store = await open();
   expect(store.snapshot()).toMatchObject({ tasks: [], notice: null });

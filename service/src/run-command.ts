@@ -69,14 +69,15 @@ function fitArguments(
     if (key === undefined) {
       throw new Error(`Unknown option --${given}. See: omatask help ${name}`);
     }
-    if (Object.hasOwn(input, key)) throw new Error(`--${given} was given more than once`);
     const property = properties[key]!;
     const values = [value].flat();
     if (accepts(property, "array")) {
       const array = property.type === "array" ? property : property.anyOf?.find((o) => o.type === "array");
       const whole = values.length === 1 && values[0]!.startsWith("[") ? parseJson(values[0]!) : null;
-      input[key] = Array.isArray(whole) ? whole : values.map((item) => typed(array?.items ?? {}, item));
-    } else if (values.length > 1) {
+      const items = Array.isArray(whole) ? whole : values.map((item) => typed(array?.items ?? {}, item));
+      const previous = input[key];
+      input[key] = Array.isArray(previous) ? previous.concat(items) : items;
+    } else if (values.length > 1 || Object.hasOwn(input, key)) {
       throw new Error(`--${given} was given more than once`);
     } else {
       input[key] = typed(property, values[0]!);

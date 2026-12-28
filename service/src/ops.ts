@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { actorSchema, LIMITS, projectSchema, toneSchema } from "./model";
-import { normalizeProjectPath } from "./paths";
+import { isProjectPath, normalizeProjectPath } from "./paths";
 
 /** `Date` reads years below 100 as 19xx, and no task is due before computers kept time. */
 const FIRST_DUE_DATE = "1970-01-01";
@@ -21,7 +21,7 @@ const projectNameSchema = z.string().trim().min(1).max(LIMITS.projectName);
 const projectPathSchema = z
   .string()
   .max(LIMITS.projectPath)
-  .refine((value) => value.startsWith("/"), "Use an absolute path")
+  .refine(isProjectPath, "Use a valid absolute path")
   .transform(normalizeProjectPath);
 const checklistTextSchema = z.string().trim().min(1).max(LIMITS.checklistText);
 

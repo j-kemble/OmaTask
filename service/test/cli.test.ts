@@ -17,15 +17,15 @@ function start(): Promise<void> {
     service.once("exit", (code) => reject(new Error(`exit ${code}`)));
   });
 }
-function run(args: string[], options: { cwd?: string; env?: object; input?: string } = {}) {
+function run(args: string[], options: { cwd?: string; env?: object; input?: string; keepStdinOpen?: boolean } = {}) {
   return new Promise<{ code: number; out: string; err: string }>((resolve) => {
     const child = execFile(
       process.execPath,
       [path.join(root, "dist/omatask.mjs"), ...args],
-      { cwd: options.cwd ?? dir, env: { ...env, ...options.env } },
+      { cwd: options.cwd ?? dir, env: { ...env, ...options.env }, timeout: options.keepStdinOpen ? 2000 : 0 },
       (error, out, err) => resolve({ code: error ? Number(error.code) : 0, out, err }),
     );
-    child.stdin!.end(options.input ?? "");
+    if (!options.keepStdinOpen) child.stdin!.end(options.input ?? "");
   });
 }
 const json = async (...args: string[]) => JSON.parse((await run([...args, "--json"])).out);
@@ -99,6 +99,24 @@ it("reads positional titles from stdin and rejects conflicting arguments", async
     ["update", "T-1", "--due-date", "2027-02-01", "--dueDate", "2027-03-01"],
     ["create", "No description", "--description", "--json"],
   ]) expect((await run(args)).code, args.join(" ")).toBe(1);
+});
+
+it("rejects invalid syntax without waiting for stdin to close", async () => {
+  for (const [args, message] of [
+    [["create", "-", "extra"], "Unexpected"],
+    [["create", "-", "--TITLE", "duplicate"], "already given positionally"],
+    [["create", "title", "--title", "-"], "already given positionally"],
+  ] as const) {
+    const result = await run([...args], { keepStdinOpen: true });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(message);
+  }
+});
+
+it("preserves the order of repeated array options across spelling variants", async () => {
+  const { taskIds: [id] } = await json("create", "Array options",
+    "--labels", "one", "--LABELS", "two", "--labels", "three");
+  expect((await json("get", id)).tasks[0].labels).toEqual(["one", "two", "three"]);
 });
 
 it("reports only requested deletions when surviving tasks lose a blocker", async () => {

@@ -536,6 +536,7 @@ Rectangle {
                                     }
                                     delegate: SafeMenuItem {
                                         required property var modelData
+                                        objectName: "blockerOption_" + modelData.id
                                         readonly property bool active: (detailRoot.task.blockedBy || []).indexOf(modelData.id) !== -1
                                         text: modelData.id + " " + modelData.title
                                         checkable: true

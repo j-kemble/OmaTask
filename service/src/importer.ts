@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { type Board, type BoardProject, boardSchema, createDefaultBoard, LIMITS } from "./model";
-import { FILE_MODE, normalizeProjectPath } from "./paths";
+import { FILE_MODE, isProjectPath, normalizeProjectPath } from "./paths";
 import { type FirstBoard, repair } from "./store";
 
 const importRecordSchema = z.object({
@@ -54,11 +54,11 @@ async function withPaseoProjects(board: Board, source: string): Promise<Board> {
   for (const { projectId, rootPath, displayName, customName, archivedAt } of listed) {
     const known = projects.get(projectId);
     const others = [...projects.values()].filter((other) => other.id !== projectId);
-    const normalized = path.isAbsolute(rootPath) ? normalizeProjectPath(rootPath) : null;
+    const normalized = isProjectPath(rootPath) ? normalizeProjectPath(rootPath) : null;
     const temporary = normalized !== null &&
       (normalized === paseoHome || normalized.startsWith(`${paseoHome}${path.sep}`));
     const folder = !temporary && normalized !== null && !others.some(
-      (other) => other.path !== null && normalizeProjectPath(other.path) === normalized,
+      (other) => isProjectPath(other.path) && normalizeProjectPath(other.path) === normalized,
     ) ? normalized : null;
     const name = (customName?.trim() || displayName.trim()).slice(0, LIMITS.projectName);
     if (known) {
@@ -114,7 +114,10 @@ export async function importBoard(
       : parsed;
     const repaired = repair(boardSchema.parse(sourceBoard));
     if ("reason" in repaired) throw new Error(repaired.reason);
-    const board = await withPaseoProjects(repaired.board, source);
+    const projects = repaired.board.projects.map((project) =>
+      isProjectPath(project.path) ? project : { ...project, path: null },
+    );
+    const board = await withPaseoProjects({ ...repaired.board, projects }, source);
     const count = `${board.tasks.length} tasks and ${board.notes.length} notes`;
     return {
       board: {

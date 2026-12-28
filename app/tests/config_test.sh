@@ -121,13 +121,22 @@ if command -v jq >/dev/null; then
 #!/bin/sh
 case "$1 $2" in
   "plugin validate") exit 0 ;;
-  "bar put") printf 'put\n' >> "$HOME/omarchy.log" ;;
+  "bar put")
+    printf 'put\n' >> "$HOME/omarchy.log"
+    if [ -n "$RETRY_PUT" ]; then
+      if [ ! -e "$HOME/put-attempted" ]; then
+        : > "$HOME/put-attempted"
+        exit 1
+      fi
+      printf '{"bar":{"layout":{"right":["omatask.bar"]}}}\n' > "$HOME/.config/omarchy/shell.json"
+    fi
+    ;;
   *) exit 1 ;;
 esac
 SH
   chmod +x "$fake/cmake" "$fake/omarchy"
   install_widget() {
-    env -i PATH="$fake:/usr/bin" HOME="$home" OMATASK_SKIP_BINDING=1 bash "$app_dir/install" > /dev/null 2> "$dir/install.err"
+    env -i PATH="$fake:/usr/bin" HOME="$home" OMATASK_SKIP_BINDING=1 "$@" /usr/bin/bash "$app_dir/install" > /dev/null 2> "$dir/install.err"
   }
   shell_json="$home/.config/omarchy/shell.json"
   printf '{"plugins":{"omatask.bar":{"enabled":true}},"bar":{"layout":{"right":[]}}}\n' > "$shell_json"
@@ -145,10 +154,31 @@ SH
   check "update reports no placement error" '' "$(cat "$dir/install.err")"
   check "update does not rewrite unchanged widget files" "$modified" "$(stat -c %Y "$widget_file")"
 
+  printf '{"bar":{"layout":{"left":["omatask.bar"]}}}\n' > "$shell_json"
+  install_widget
+  check "update recognizes string-form widgets" $'put\nx' "$(content "$home/omarchy.log")"
+
+  printf '{"bar":{"layout":{"right":[]}}}\n' > "$shell_json"
+  : > "$home/omarchy.log"
+  install_widget RETRY_PUT=1
+  check "install retries once the widget is discovered" $'put\nput\nx' "$(content "$home/omarchy.log")"
+  check "successful retry reports no placement error" '' "$(cat "$dir/install.err")"
+
+  # Give the installer the tools it needs without adding jq to PATH.
+  for tool in bash dirname nproc mkdir cmp cp; do ln -s "/usr/bin/$tool" "$fake/$tool"; done
+  install_widget PATH="$fake"
+  check "install without jq succeeds" 0 $?
+  check "successful put without jq reports no placement error" '' "$(cat "$dir/install.err")"
+
   printf 'mine\n' > "$home/.config/hypr/bindings.lua"
   env -i PATH="$fake:/usr/bin" HOME="$home" OMATASK_SKIP_BAR_PUT=1 PREFIX='/opt/Oma "Task"' bash "$app_dir/install" >/dev/null
   check "binding preserves spaces and quotes in the prefix" \
     "o.rebind(\"SUPER + SHIFT + K\", \"OmaTask\", \"'/opt/Oma \\\"Task\\\"/bin/omatask-app' toggle\")" \
+    "$(grep '^o.rebind' "$home/.config/hypr/bindings.lua")"
+
+  env -i PATH="$fake:/usr/bin" HOME="$home" OMATASK_SKIP_BAR_PUT=1 PREFIX=$'/opt/Oma\'s \\tasks\nnew\rline' bash "$app_dir/install" >/dev/null
+  check "binding escapes single quotes, backslashes and line breaks in the prefix" \
+    "o.rebind(\"SUPER + SHIFT + K\", \"OmaTask\", \"'/opt/Oma'\\\\''s \\\\tasks\\nnew\\rline/bin/omatask-app' toggle\")" \
     "$(grep '^o.rebind' "$home/.config/hypr/bindings.lua")"
 fi
 

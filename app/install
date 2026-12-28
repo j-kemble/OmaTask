@@ -29,17 +29,25 @@ if [[ -d "$repo_dir/widget" ]]; then
       # Check the layout itself. The same ID can also appear in plugin settings.
       shell_config="$config_home/omarchy/shell.json"
       placed() {
+        command -v jq >/dev/null 2>&1 || return 1
         jq -e 'any(.bar.layout[]? | arrays | .[];
           (if type == "object" then .id else . end) == "omatask.bar")' "$shell_config" >/dev/null 2>&1
       }
       if ! placed; then
         # The shell can take a moment to discover a newly copied plugin. An absent
-        # shell can return success, so check the saved layout before reporting success.
+        # shell can return success, so verify the saved layout when jq is available.
+        put_succeeded=false
         for ((attempt = 0; attempt < 20; attempt++)); do
-          omarchy bar put omatask.bar --section right >/dev/null 2>&1 && break
+          if omarchy bar put omatask.bar --section right >/dev/null 2>&1; then
+            put_succeeded=true
+            break
+          fi
           sleep 0.5
         done
-        placed || echo "The widget is not on the bar yet. Run: omarchy bar put omatask.bar --section right" >&2
+        if command -v jq >/dev/null 2>&1; then
+          if placed; then put_succeeded=true; else put_succeeded=false; fi
+        fi
+        "$put_succeeded" || echo "The widget is not on the bar yet. Run: omarchy bar put omatask.bar --section right" >&2
       fi
     fi
   fi

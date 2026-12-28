@@ -1,4 +1,4 @@
-import { isAbsolute, resolve as resolvePath } from "node:path";
+import { resolve as resolvePath } from "node:path";
 import { z } from "zod";
 import {
   type Actor,
@@ -30,7 +30,7 @@ import {
   titleSchema,
 } from "./ops";
 import { BoardError } from "./reducer";
-import { normalizeProjectPath } from "./paths";
+import { isProjectPath, normalizeProjectPath } from "./paths";
 import type { BoardStore } from "./store";
 
 /** Who runs a command, and from which folder. */
@@ -244,7 +244,7 @@ function projectAt(board: Board, cwd: string): TaskProject | null {
   let deepest: BoardProject | undefined;
   let depth = 0;
   for (const project of board.projects) {
-    if (project.path === null || !isAbsolute(project.path)) continue;
+    if (!isProjectPath(project.path)) continue;
     const path = normalizeProjectPath(project.path);
     if (path.length > depth && (cwd === path || cwd.startsWith(path === "/" ? "/" : `${path}/`))) {
       deepest = project;

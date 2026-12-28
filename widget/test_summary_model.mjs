@@ -100,6 +100,14 @@ const oneLine = ctx.parseSummaryLine(
 );
 assert.equal(oneLine.columns[0].name, "a b c");
 
+const nameBoundary = "a".repeat(39);
+const emojiNames = ctx.parseSummaryLine(JSON.stringify({
+  event: "summary",
+  data: { columns: [{ name: nameBoundary + "🎈" }, { name: nameBoundary.slice(1) + "🎈!" }] },
+}));
+assert.equal(emojiNames.columns[0].name, nameBoundary);
+assert.equal(emojiNames.columns[1].name, nameBoundary.slice(1) + "🎈");
+
 // Tone colours: known tones map to a hex value, the rest to "" (muted).
 assert.equal(ctx.toneHex("danger"), "#f7768e");
 assert.equal(ctx.toneHex("accent"), "");

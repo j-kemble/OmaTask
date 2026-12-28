@@ -41,7 +41,8 @@ Two agents share this working tree. Edit only your own folders, and commit with 
 
 UTF-8 JSON, one object per line (`\n`), in both directions, on the Unix socket. Requests on one
 connection may be answered out of order; match on `id`. Ignore unknown fields and unknown events.
-An invalid request whose ID could not be read gets an error response with `id: null`.
+A request may start with a UTF-8 BOM. Invalid UTF-8 is rejected and the error includes the request
+ID when it can be recovered, or `id: null` otherwise.
 
 ```
 -> {"id":1,"method":"apply","params":{...}}
@@ -193,8 +194,10 @@ is `refused` too, so compare the saved text with the one the edit started from: 
 a conflict.
 
 `fields.project` is `{id, name}` of a project in `board.projects`. The service fills in the current
-project name and refuses an unknown project. Project names and normalized absolute folders are
-unique. `fields.assignee` is an Actor or `null` to clear the assignee. The app offers the user and
+project name and refuses an unknown project. Project names and lexically normalized absolute paths
+are unique. Path comparison collapses dot segments and compares the resulting strings, so different
+paths through symbolic links can refer to the same folder. `fields.assignee` is an Actor or `null`
+to clear the assignee. The app offers the user and
 agents already seen on the board.
 
 ## CLI: `omatask`
@@ -260,3 +263,4 @@ quick status popup, and launches `omatask-app toggle` / `omatask-app new`.
 - Documented line splitting, waiting requests, drafts and conflicts, and terminal output. The wire format is unchanged. `app/install` and `app/uninstall` share `app/lib/config.sh`, which replaces a config file in one step (keeping its mode and symlink) and leaves `bindings.lua` alone when its markers are not one pair. CI is `.github/workflows/test.yml` (Claude Code).
 - Renamed project from Task View to OmaTask: CLI `omatask`, app `omatask-app`, service `omatask.service`, bar widget `omatask.bar`, skill `omatask`, data/socket paths under `omatask`, and `OMATASK_*` environment variables (Antigravity).
 - Clarified request framing, subscription ordering, summary refreshes, mutation retry results, and CLI argument handling.
+- Preserved initial events under socket backpressure and clarified lexical project-folder comparison.

@@ -108,15 +108,17 @@ it("reads requests that arrive in pieces, and several in one piece", async () =>
   expect([(await next()).id, (await next()).id].sort()).toEqual([2, 3]);
 });
 
-it("rejects malformed UTF-8 without replacing bytes in a board edit", async () => {
+it("accepts a BOM and rejects malformed UTF-8 with the readable request ID", async () => {
   const { socket, next } = await connect();
+  socket.write('\uFEFF{"id":"bom","method":"hello"}\n');
+  expect(await next()).toMatchObject({ id: "bom", result: { protocol: 1 } });
   socket.write(Buffer.concat([
     Buffer.from('{"id":1,"method":"apply","params":{"op":{"type":"task.create","fields":{"title":"'),
     Buffer.from([0xff]),
     Buffer.from('"}}}}\n'),
   ]));
   expect(await next()).toMatchObject({
-    id: null,
+    id: 1,
     error: { code: "invalid", message: expect.stringContaining("UTF-8") },
   });
   expect(store.snapshot().tasks).toEqual([]);
@@ -140,6 +142,56 @@ it("acknowledges each pipelined subscription before sending its initial event", 
   expect(await next()).toMatchObject({ event: "summary" });
   expect(await next()).toEqual({ id: 3, result: { topics: ["board"] } });
   expect(await next()).toMatchObject({ event: "board", data: { change: null } });
+});
+
+it("sends the deferred initial event before processing a pipelined re-subscription", async () => {
+  const { socket, next } = await connect();
+  // The acknowledgement is larger than the socket write buffer's high-water mark.
+  const id = "s".repeat(128 * 1024 + 17);
+  socket.end([
+    { id, method: "subscribe", params: { topics: ["summary"] } },
+    { id: 2, method: "subscribe", params: { topics: ["board"] } },
+  ].map((message) => JSON.stringify(message)).join("\n") + "\n");
+  const ack = await next();
+  expect(ack.id === id).toBe(true);
+  expect(ack.result).toEqual({ topics: ["summary"] });
+  expect(await next()).toMatchObject({ event: "summary" });
+  expect(await next()).toEqual({ id: 2, result: { topics: ["board"] } });
+  expect(await next()).toMatchObject({ event: "board", data: { change: null } });
+});
+
+it("contains a subscription write failure to the affected connection", async () => {
+  const failure = vi.spyOn(store, "snapshotText").mockImplementationOnce(() => {
+    throw new Error("Could not serialize snapshot");
+  });
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const { socket, send, next } = await connect();
+    const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+    send({ id: 1, method: "subscribe", params: { topics: ["board"] } });
+    expect(await next()).toEqual({ id: 1, result: { topics: ["board"] } });
+    await closed;
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("subscription"), expect.any(Error));
+    const other = await connect();
+    other.send({ id: 2, method: "subscribe", params: { topics: ["board"] } });
+    expect(await other.next()).toEqual({ id: 2, result: { topics: ["board"] } });
+    expect(await other.next()).toMatchObject({ event: "board" });
+  } finally {
+    failure.mockRestore();
+    log.mockRestore();
+  }
+});
+
+it("merges array options with different spellings in direct command requests", async () => {
+  const { send, next } = await connect();
+  send({
+    id: 1, method: "command", params: {
+      command: "create", caller: { name: "Test", cwd: dir },
+      args: { title: "Aliases", labels: ["first"], LABELS: ["second"] },
+    },
+  });
+  expect(await next()).toMatchObject({ id: 1, result: { data: { taskIds: ["T-1"] } } });
+  expect(store.snapshot().tasks[0]?.labels).toEqual(["first", "second"]);
 });
 
 it("closes the connection on an endless request", async () => {

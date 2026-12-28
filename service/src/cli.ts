@@ -55,6 +55,10 @@ function valueOf(text: string): string {
   return stdin;
 }
 
+function optionKey(key: string): string {
+  return key.replaceAll("-", "").toLowerCase();
+}
+
 function parseArguments(argv: readonly string[]): Arguments {
   const result: Arguments = {
     words: [],
@@ -88,23 +92,25 @@ function parseArguments(argv: readonly string[]): Arguments {
     if (raw === undefined || (equals === -1 && raw.startsWith("--"))) {
       throw new UsageError(`--${key} needs a value`);
     }
-    const value = valueOf(raw);
     if (key === "as") {
-      result.as = value;
+      result.as = raw;
       continue;
     }
     // A repeated option collects into a list.
-    const before = Object.hasOwn(result.options, key) ? [result.options[key]!].flat() : null;
-    result.options[key] = before ? [...before, value] : value;
+    const normalized = optionKey(key);
+    const before = result.options[normalized];
+    result.options[normalized] = before === undefined ? raw : [before].flat().concat(raw);
   }
   return result;
 }
 
 /** The plain words each command takes, as options. */
-function positional(command: string, words: readonly string[]): Record<string, string | string[]> {
+type PositionalValue = string | string[] | (() => string);
+
+function positional(command: string, words: readonly string[]): Record<string, PositionalValue> {
   const [first, ...rest] = words;
   if (first === undefined) return {};
-  const only = (options: Record<string, string>) => {
+  const only = (options: Record<string, PositionalValue>) => {
     if (rest.length > 0) {
       throw new UsageError(`Unexpected "${rest[0]}". Put text with spaces in quotes. See: omatask help ${command}`);
     }
@@ -123,9 +129,9 @@ function positional(command: string, words: readonly string[]): Record<string, s
       }
       return { ids: words.slice(0, -1), action: words.at(-1)! };
     case "comment":
-      return { id: first, ...(rest.length ? { body: rest.map(valueOf).join(" ") } : {}) };
+      return { id: first, ...(rest.length ? { body: () => rest.map(valueOf).join(" ") } : {}) };
     case "create":
-      return only({ title: valueOf(first) });
+      return only({ title: () => valueOf(first) });
     case "update":
     case "checklist":
       return only({ id: first });
@@ -254,9 +260,12 @@ async function main(argv: readonly string[]): Promise<number> {
     const fromWords = positional(command, words);
     const duplicate = Object.keys(options).find((key) => Object.hasOwn(fromWords, key));
     if (duplicate !== undefined) throw new UsageError(`--${duplicate} was already given positionally`);
-    body = { args: { ...fromWords, ...options } };
+    body = { args: Object.fromEntries([
+      ...Object.entries(fromWords).map(([key, value]) => [key, typeof value === "function" ? value() : value]),
+      ...Object.entries(options).map(([key, value]) => [key, Array.isArray(value) ? value.map(valueOf) : valueOf(value)]),
+    ]) };
   }
-  return ask(socket, { command, ...body }, json, as);
+  return ask(socket, { command, ...body }, json, as === undefined ? undefined : valueOf(as));
 }
 
 async function ask(

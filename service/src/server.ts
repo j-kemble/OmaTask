@@ -19,7 +19,8 @@ export const MAX_REQUEST_BYTES = 5 * 1024 * 1024;
 /** Requests of one connection that are worked on at the same time. */
 export const MAX_ANSWERING = 8;
 const NEWLINE = 0x0a;
-const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+const lossyUtf8 = new TextDecoder();
 
 type ErrorCode = "refused" | "invalid" | "unknown_method" | "internal";
 
@@ -54,6 +55,21 @@ const requestSchema = z.object({
 });
 const subscribeSchema = z.object({ topics: z.array(z.enum(["board", "summary"])) });
 const applySchema = z.object({ op: boardOpSchema, origin: originSchema.optional() });
+
+function readId(value: unknown): string | number | null {
+  const id = (value as { id?: unknown } | null)?.id;
+  if (typeof id === "string") return id;
+  return typeof id === "number" && Number.isFinite(id) ? id : null;
+}
+
+function recoverId(line: Buffer): string | number | null {
+  try {
+    const id = readId(JSON.parse(lossyUtf8.decode(line)));
+    return typeof id === "string" && id.includes("\uFFFD") ? null : id;
+  } catch {
+    return null;
+  }
+}
 
 /** Text that is too long, or a date that does not exist, is the user's to fix, not a client's bug. */
 function parseApply(params: unknown): z.output<typeof applySchema> {
@@ -155,9 +171,10 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
       socket.on("data", (chunk) => this.receive(chunk));
       socket.on("drain", () => {
         this.full = false;
+        // Finish sending the current subscription before another request can replace it.
+        this.push();
         this.work();
-        // Each answer pushes once it is written. Before that, an event could overtake it.
-        if (this.answering === 0) this.push();
+        this.endWhenDone();
       });
       // `nc` and the like close their side after the question and still want the answer.
       socket.on("end", () => {
@@ -183,6 +200,15 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
     /** Sends the events that are due. */
     push(): void {
       if (this.full || this.socket.destroyed) return;
+      try {
+        this.writeEvents();
+      } catch (error) {
+        console.error("[omatask] Could not send subscription events:", error);
+        this.socket.destroy();
+      }
+    }
+
+    private writeEvents(): void {
       if (this.topics.has("summary")) {
         const { key, line } = currentSummaryText();
         if (key !== this.summarySent) {
@@ -277,6 +303,7 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
         try {
           text = utf8.decode(line);
         } catch {
+          id = recoverId(line);
           throw new RequestError("invalid", "The request is not valid UTF-8");
         }
         if (!text.trim()) return;
@@ -286,8 +313,7 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
         } catch {
           throw new RequestError("invalid", "The request is not valid JSON");
         }
-        const given = (raw as { id?: unknown } | null)?.id;
-        if (typeof given === "string" || typeof given === "number") id = given;
+        id = readId(raw);
         const { method, params } = parse(requestSchema, raw);
         const handled = this.handle(method, params);
         const result = handled instanceof Promise ? await handled : handled;
@@ -295,9 +321,9 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
       } catch (error) {
         this.write(JSON.stringify({ id, error: describe(error) }));
       } finally {
+        this.answering -= 1;
         // After the answer, so that a subscriber knows it is subscribed before the first event.
         this.push();
-        this.answering -= 1;
         // A paused socket learns only from a failed write that its client is gone.
         if (!this.starting && this.hasWaiting()) setImmediate(() => this.work());
         this.endWhenDone();
@@ -339,7 +365,7 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
     }
 
     private endWhenDone(): void {
-      if (this.ended && this.answering === 0 && !this.hasWaiting()) this.socket.end();
+      if (this.ended && !this.full && this.answering === 0 && !this.hasWaiting()) this.socket.end();
     }
   }
 

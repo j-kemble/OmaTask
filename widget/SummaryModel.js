@@ -16,7 +16,7 @@ function clampCount(value) {
 
 function sanitizeText(value, maxLen) {
   if (typeof value !== "string") return ""
-  return value.replace(/[\r\n\t]+/g, " ").trim().slice(0, maxLen)
+  return value.replace(/[\r\n\t]+/g, " ").trim().slice(0, maxLen).replace(/[\uD800-\uDBFF]$/, "")
 }
 
 // Returns {open, overdue, dueToday, columns: [{name, tone, done, count}]}

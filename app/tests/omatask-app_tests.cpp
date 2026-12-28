@@ -1119,6 +1119,19 @@ private slots:
         QVERIFY(!card->property("menuOpen").toBool());
         QVERIFY(QMetaObject::invokeMethod(card, "openMenu"));
         QTRY_VERIFY(card->property("menuOpen").toBool());
+        auto *loader = card->findChild<QObject *>("taskCardMenuLoader");
+        QVERIFY(loader);
+        auto *menu = loader->property("item").value<QObject *>();
+        QVERIFY(menu);
+        auto *move = menu->findChild<QQuickItem *>("moveTaskToTop");
+        QVERIFY(move);
+        move->forceActiveFocus();
+        QTest::keyClick(w.window, Qt::Key_Space);
+        QTRY_COMPARE(app.service.receivedOps.size(), 1);
+        const auto op = app.service.receivedOps.last();
+        QCOMPARE(op.value("type").toString(), QString("task.move"));
+        QCOMPARE(op.value("taskId").toString(), QString("T-1"));
+        QCOMPARE(op.value("placement").toString(), QString("top"));
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
 
@@ -1169,7 +1182,15 @@ private slots:
         QCOMPARE(menu->property("count").toInt(), 1); // T-2 is the only candidate
         QTRY_VERIFY(menu->property("opened").toBool());
         QCOMPARE(menu->property("count").toInt(), 1);
-        QMetaObject::invokeMethod(menu, "close");
+        auto *blocker = qobject_cast<QQuickItem *>(w.find("blockerOption_T-2"));
+        QVERIFY(blocker);
+        blocker->forceActiveFocus();
+        QTest::keyClick(w.window, Qt::Key_Space);
+        QTRY_COMPARE(app.service.receivedOps.size(), 1);
+        const auto op = app.service.receivedOps.last();
+        QCOMPARE(op.value("type").toString(), QString("task.update"));
+        QCOMPARE(op.value("taskId").toString(), QString("T-1"));
+        QCOMPARE(op.value("addBlockers").toArray(), QJsonArray{"T-2"});
     }
 
     void noteTextSurvivesAFailedSaveAndAnotherNote() {

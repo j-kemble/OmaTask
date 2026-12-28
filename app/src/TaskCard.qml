@@ -277,11 +277,13 @@ Rectangle {
 
     function openMenu() {
         cardMenuLoader.active = true
-        cardMenuLoader.item.popup()
+        if (cardMenuLoader.item)
+            cardMenuLoader.item.popup()
     }
 
     Loader {
         id: cardMenuLoader
+        objectName: "taskCardMenuLoader"
         active: false
         sourceComponent: Component {
             Menu {
@@ -298,6 +300,7 @@ Rectangle {
                 }
                 MenuSeparator {}
                 MenuItem {
+                    objectName: "moveTaskToTop"
                     text: qsTr("Move to top")
                     enabled: backend.connected
                     onTriggered: backend.moveTask(card.task.id, card.task.columnId, "top")

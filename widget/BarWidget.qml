@@ -73,6 +73,8 @@ BarWidget {
     return "\u{F0132} " + openStr
   }
 
+  // Omarchy's plugins/bar/Bar.qml renders WidgetButton tooltips as Text.PlainText.
+  // The tooltip contains only translated UI strings and formatted counts.
   readonly property string barTooltip: {
     if (!root.serviceOnline)
       return strings.t("tooltip.offline")

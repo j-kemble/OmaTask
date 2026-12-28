@@ -5,6 +5,11 @@ export const DIR_MODE = 0o700;
 export const FILE_MODE = 0o600;
 export const BOARD_FILENAME = "board.json";
 
+export function isProjectPath(value: string | null): value is string {
+  return value !== null && path.isAbsolute(value) && !value.includes("\0");
+}
+
+/** Lexical normalization also works for folders that do not exist yet. */
 export function normalizeProjectPath(value: string): string {
   return path.resolve(value);
 }
