@@ -5,36 +5,38 @@ import QtQuick.Layouts
 
 Rectangle {
     id: card
-    objectName: "taskCard_" + task.id
+    objectName: "taskCard_" + (task ? (task.id || "") : "")
 
     required property var task
     required property var hostWindow
-    property bool isBeingDragged: hostWindow && hostWindow.dragTask && hostWindow.dragTask.id === task.id
+    property bool isBeingDragged: Boolean(task && hostWindow && hostWindow.dragTask && hostWindow.dragTask.id === task.id)
 
     readonly property var priorityObj: {
-        const _rev = backend.revision
-        return backend.priorityById(task.priority || "")
+        if (!task || !task.priority || task.priority === "none") return null
+        const _prios = backend.priorities
+        return backend.priorityById(task.priority)
     }
     readonly property color priorityColor: priorityObj && priorityObj.tone
         ? backend.toneColor(priorityObj.tone, theme.light, theme.colors)
         : "transparent"
-    readonly property bool isDone: Boolean(task.completedAt)
-    readonly property bool isSelected: hostWindow && hostWindow.openTaskId === task.id
-    readonly property bool isHighlighted: backend.highlightedIds.indexOf(task.id) !== -1
-    readonly property var openBlockers: {
+    readonly property bool isDone: Boolean(task && task.completedAt)
+    readonly property bool isSelected: Boolean(task && hostWindow && hostWindow.openTaskId === task.id)
+    readonly property bool isHighlighted: Boolean(task && task.id && backend.highlightedIds.indexOf(task.id) !== -1)
+    readonly property bool isBlocked: {
+        if (!task || !task.blockedBy || task.blockedBy.length === 0) return false
         const _rev = backend.revision
-        return backend.openBlockersForTask(task.id)
+        return backend.openBlockersForTask(task.id).length > 0
     }
-    readonly property int checkTotal: task.checklist ? task.checklist.length : 0
+    readonly property int checkTotal: task && task.checklist ? task.checklist.length : 0
     readonly property int checkDone: {
         let n = 0
-        const items = task.checklist || []
+        const items = task && task.checklist ? task.checklist : []
         for (let i = 0; i < items.length; ++i)
             if (items[i].done) ++n
         return n
     }
-    readonly property int commentCount: task.comments ? task.comments.length : 0
-    readonly property int dueUrgency: task.dueDate ? backend.dueDateUrgency(task.dueDate) : 0
+    readonly property int commentCount: task && task.comments ? task.comments.length : 0
+    readonly property int dueUrgency: task && task.dueDate ? backend.dueDateUrgency(task.dueDate) : 0
 
     implicitHeight: contentCol.implicitHeight + 20
     radius: Math.min(6, Math.max(2, theme.radius))
@@ -74,6 +76,8 @@ Rectangle {
             if (!(mouse.buttons & Qt.LeftButton) || !backend.connected)
                 return
             if (!dragging) {
+                if (!card.task)
+                    return
                 const dx = mouse.x - pressX
                 const dy = mouse.y - pressY
                 if (Math.hypot(dx, dy) > 6) {
@@ -93,7 +97,7 @@ Rectangle {
                 dragging = false
                 const endPt = card.mapToItem(hostWindow.contentItem, mouse.x, mouse.y)
                 hostWindow.finishDrag(endPt.x, endPt.y)
-            } else if (mouse.button === Qt.LeftButton) {
+            } else if (mouse.button === Qt.LeftButton && card.task) {
                 hostWindow.openTask(card.task.id)
             }
         }
@@ -128,7 +132,7 @@ Rectangle {
             }
 
             SafeLabel {
-                text: card.task.id || ""
+                text: card.task ? (card.task.id || "") : ""
                 font.pixelSize: 11
                 color: theme.colors.muted
             }
@@ -145,7 +149,7 @@ Rectangle {
             Item { Layout.fillWidth: true }
 
             Rectangle {
-                visible: card.openBlockers.length > 0
+                visible: card.isBlocked
                 implicitWidth: blockedLbl.implicitWidth + 10
                 implicitHeight: 18
                 radius: Math.min(4, theme.radius)
@@ -175,7 +179,7 @@ Rectangle {
         // Title
         SafeLabel {
             Layout.fillWidth: true
-            text: card.task.title || ""
+            text: card.task ? (card.task.title || "") : ""
             font.pixelSize: 13
             font.weight: Font.Medium
             font.strikeout: card.isDone
@@ -188,10 +192,10 @@ Rectangle {
         Flow {
             Layout.fillWidth: true
             spacing: 4
-            visible: (card.task.project && card.task.project.name) || (card.task.labels && card.task.labels.length > 0)
+            visible: Boolean(card.task && ((card.task.project && card.task.project.name) || (card.task.labels && card.task.labels.length > 0)))
 
             Rectangle {
-                visible: Boolean(card.task.project && card.task.project.name)
+                visible: Boolean(card.task && card.task.project && card.task.project.name)
                 implicitWidth: projLbl.implicitWidth + 10
                 implicitHeight: 20
                 radius: Math.min(4, theme.radius)
@@ -200,14 +204,14 @@ Rectangle {
                 SafeLabel {
                     id: projLbl
                     anchors.centerIn: parent
-                    text: card.task.project && card.task.project.name ? card.task.project.name : ""
+                    text: card.task && card.task.project && card.task.project.name ? card.task.project.name : ""
                     font.pixelSize: 11
                     color: theme.accent
                 }
             }
 
             Repeater {
-                model: card.task.labels || []
+                model: card.task && card.task.labels ? card.task.labels : []
                 delegate: Rectangle {
                     required property string modelData
                     implicitWidth: tagLbl.implicitWidth + 10
@@ -230,13 +234,13 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            visible: Boolean(card.task.dueDate) || card.checkTotal > 0 || card.commentCount > 0 || Boolean(card.task.assignee && card.task.assignee.name)
+            visible: Boolean(card.task && card.task.dueDate) || card.checkTotal > 0 || card.commentCount > 0 || Boolean(card.task && card.task.assignee && card.task.assignee.name)
 
             SafeLabel {
-                visible: Boolean(card.task.dueDate)
+                visible: Boolean(card.task && card.task.dueDate)
                 text: {
                     const _lang = translator.language
-                    return card.task.dueDate ? backend.formatDueDate(card.task.dueDate) : ""
+                    return card.task && card.task.dueDate ? backend.formatDueDate(card.task.dueDate) : ""
                 }
                 font.pixelSize: 11
                 color: card.isDone ? theme.colors.muted
@@ -261,8 +265,8 @@ Rectangle {
             Item { Layout.fillWidth: true }
 
             SafeLabel {
-                visible: Boolean(card.task.assignee && card.task.assignee.name)
-                text: card.task.assignee && card.task.assignee.name ? "@" + card.task.assignee.name : ""
+                visible: Boolean(card.task && card.task.assignee && card.task.assignee.name)
+                text: card.task && card.task.assignee && card.task.assignee.name ? "@" + card.task.assignee.name : ""
                 font.pixelSize: 11
                 color: theme.colors.muted
                 elide: Text.ElideRight
@@ -291,24 +295,24 @@ Rectangle {
 
                 MenuItem {
                     text: qsTr("Open details")
-                    onTriggered: card.hostWindow.openTask(card.task.id)
+                    onTriggered: if (card.task) card.hostWindow.openTask(card.task.id)
                 }
                 MenuItem {
                     text: card.isDone ? qsTr("Reopen") : qsTr("Mark done")
-                    enabled: backend.connected && backend.canToggleDone(card.task.id)
-                    onTriggered: backend.toggleTaskDone(card.task.id)
+                    enabled: Boolean(card.task && backend.connected && backend.canToggleDone(card.task.id))
+                    onTriggered: if (card.task) backend.toggleTaskDone(card.task.id)
                 }
                 MenuSeparator {}
                 MenuItem {
                     objectName: "moveTaskToTop"
                     text: qsTr("Move to top")
                     enabled: backend.connected
-                    onTriggered: backend.moveTask(card.task.id, card.task.columnId, "top")
+                    onTriggered: if (card.task) backend.moveTask(card.task.id, card.task.columnId, "top")
                 }
                 MenuItem {
                     text: qsTr("Move to bottom")
                     enabled: backend.connected
-                    onTriggered: backend.moveTask(card.task.id, card.task.columnId, "bottom")
+                    onTriggered: if (card.task) backend.moveTask(card.task.id, card.task.columnId, "bottom")
                 }
                 Menu {
                     id: moveColSubMenu
@@ -319,8 +323,8 @@ Rectangle {
                         delegate: SafeMenuItem {
                             required property var modelData
                             text: modelData.name
-                            enabled: modelData.id !== card.task.columnId
-                            onTriggered: backend.moveTask(card.task.id, modelData.id, modelData.done ? "top" : "bottom")
+                            enabled: Boolean(card.task && modelData.id !== card.task.columnId)
+                            onTriggered: if (card.task) backend.moveTask(card.task.id, modelData.id, modelData.done ? "top" : "bottom")
                         }
                         onObjectAdded: (index, object) => moveColSubMenu.insertItem(index, object)
                         onObjectRemoved: (index, object) => moveColSubMenu.removeItem(object)
@@ -329,12 +333,12 @@ Rectangle {
                 MenuSeparator {}
                 MenuItem {
                     text: qsTr("Copy ID")
-                    onTriggered: backend.copyToClipboard(card.task.id)
+                    onTriggered: if (card.task) backend.copyToClipboard(card.task.id)
                 }
                 MenuItem {
                     text: qsTr("Archive")
                     enabled: backend.connected
-                    onTriggered: backend.archiveTasks([card.task.id])
+                    onTriggered: if (card.task) backend.archiveTasks([card.task.id])
                 }
             }
         }

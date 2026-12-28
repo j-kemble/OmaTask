@@ -22,7 +22,7 @@ class Backend : public QObject {
     Q_PROPERTY(int revision READ revision NOTIFY boardChanged)
     Q_PROPERTY(QString notice READ notice NOTIFY boardChanged)
     Q_PROPERTY(QVariantList columns READ columns NOTIFY columnsChanged)
-    Q_PROPERTY(QVariantList priorities READ priorities NOTIFY boardChanged)
+    Q_PROPERTY(QVariantList priorities READ priorities NOTIFY prioritiesChanged)
     Q_PROPERTY(QVariantList projects READ projects NOTIFY boardChanged)
     Q_PROPERTY(QVariantList notes READ notes NOTIFY boardChanged)
     Q_PROPERTY(int openCount READ openCount NOTIFY boardChanged)
@@ -186,10 +186,12 @@ signals:
     void boardChanged();
     // Only when the columns themselves differ, so that the column views are not rebuilt by other changes.
     void columnsChanged();
+    void prioritiesChanged();
     void highlightedChanged();
     void toastChanged();
     void conflictChanged();
     void noteCreated(const QString &noteId);
+    void columnCreated(const QString &columnId);
     // Always after `createTask` has returned its token.
     void taskCreateFinished(int token, bool ok, const QString &message);
     void draftsChanged();

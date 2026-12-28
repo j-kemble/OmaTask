@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "taskrowmodel.h"
 
 #include <QJSValue>
 #include <QClipboard>
@@ -8,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QLocale>
+#include <QQmlEngine>
 #include <QSet>
 #include <QUuid>
 #include <algorithm>
@@ -56,6 +58,9 @@ QString wantedText(const QString &kind, const QString &field, const QString &tex
 } // namespace
 
 Backend::Backend(QObject *parent) : QObject(parent) {
+    static const int taskRowModelType = qmlRegisterType<TaskRowModel>("OmaTask", 1, 0, "TaskRowModel");
+    Q_UNUSED(taskRowModelType);
+
     m_highlightTimer.setSingleShot(true);
     m_highlightTimer.setInterval(2500);
     connect(&m_highlightTimer, &QTimer::timeout, this, [this] {
@@ -140,7 +145,9 @@ void Backend::loadBoardObject(const QJsonObject &board, const QJsonObject &sessi
     m_columns = columns;
     m_tasks = board.value("tasks").toArray().toVariantList();
     m_serverTasks = m_tasks;
-    m_priorities = board.value("priorities").toArray().toVariantList();
+    const QVariantList priorities = board.value("priorities").toArray().toVariantList();
+    const bool prioritiesDiffer = priorities != m_priorities;
+    m_priorities = priorities;
     m_projects = board.value("projects").toArray().toVariantList();
     m_notes = board.value("notes").toArray().toVariantList();
     m_loaded = true;
@@ -148,6 +155,8 @@ void Backend::loadBoardObject(const QJsonObject &board, const QJsonObject &sessi
     recomputeDerived();
     if (columnsDiffer)
         emit columnsChanged();
+    if (prioritiesDiffer)
+        emit prioritiesChanged();
     emit boardChanged();
 
     const QJsonArray byAgent = change.value("byAgent").toArray();
@@ -1167,7 +1176,13 @@ void Backend::createColumn(const QString &name, const QString &tone, bool done, 
                    {"tone", tone.isEmpty() ? "muted" : tone},
                    {"done", done},
                    {"wipLimit", wipLimit > 0 ? QJsonValue(wipLimit) : QJsonValue::Null}};
-    applyOp(op);
+    applyOp(op, {}, [this](bool ok, const QJsonObject &res, const QString &, const QString &) {
+        if (ok) {
+            const QString columnId = res.value("columnId").toString();
+            if (!columnId.isEmpty())
+                emit columnCreated(columnId);
+        }
+    });
 }
 
 void Backend::updateColumn(const QString &columnId, const QString &name, const QString &tone, bool done,
