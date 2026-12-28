@@ -91,6 +91,7 @@ public:
     Q_INVOKABLE QVariantList blocksForTask(const QString &taskId) const;
     Q_INVOKABLE QVariantList blockerCandidatesForTask(const QString &taskId) const;
     Q_INVOKABLE bool canToggleDone(const QString &taskId) const;
+    Q_INVOKABLE QVariantMap columnPauseCounts(const QString &columnId) const;
     Q_INVOKABLE QColor toneColor(const QString &tone, bool light, const QVariantMap &themeColors) const;
     Q_INVOKABLE QString formatDueDate(const QString &dueDate) const;
     Q_INVOKABLE int dueDateUrgency(const QString &dueDate) const; // 0=normal, 1=today, 2=overdue
@@ -140,6 +141,7 @@ public:
     Q_INVOKABLE void moveTask(const QString &taskId, const QString &columnId, const QVariant &placement);
     Q_INVOKABLE void toggleTaskDone(const QString &taskId);
     Q_INVOKABLE void toggleTaskPaused(const QString &taskId);
+    Q_INVOKABLE void setColumnPaused(const QString &columnId, bool paused);
     Q_INVOKABLE void archiveTasks(const QStringList &taskIds);
     Q_INVOKABLE void restoreTasks(const QStringList &taskIds);
     Q_INVOKABLE void deleteTasks(const QStringList &taskIds);

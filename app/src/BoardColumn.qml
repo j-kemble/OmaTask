@@ -243,6 +243,7 @@ Rectangle {
             }
 
             ToolButton {
+                objectName: "columnMenuButton_" + colRoot.column.id
                 text: "⋯"
                 implicitWidth: 26
                 implicitHeight: 26
@@ -408,7 +409,15 @@ Rectangle {
 
     Menu {
         id: colMenu
+        objectName: "columnMenu_" + colRoot.column.id
         Material.roundedScale: theme.radius
+
+        readonly property var pauseCounts: {
+            if (!colMenu.visible || colRoot.column.done)
+                return ({ active: 0, paused: 0 })
+            const _rev = backend.revision
+            return backend.columnPauseCounts(colRoot.column.id)
+        }
 
         MenuItem {
             text: qsTr("Edit column")
@@ -424,6 +433,26 @@ Rectangle {
             text: qsTr("Move right")
             enabled: backend.connected && colRoot.columnIndex < backend.columns.length - 1
             onTriggered: backend.moveColumn(colRoot.column.id, colRoot.columnIndex + 1)
+        }
+        MenuSeparator {
+            visible: !colRoot.column.done
+            height: visible ? implicitHeight : 0
+        }
+        MenuItem {
+            objectName: "columnPauseAll_" + colRoot.column.id
+            visible: !colRoot.column.done
+            height: visible ? implicitHeight : 0
+            text: qsTr("Save all for later")
+            enabled: backend.connected && colMenu.pauseCounts.active > 0
+            onTriggered: backend.setColumnPaused(colRoot.column.id, true)
+        }
+        MenuItem {
+            objectName: "columnResumeAll_" + colRoot.column.id
+            visible: !colRoot.column.done && colMenu.pauseCounts.paused > 0
+            height: visible ? implicitHeight : 0
+            text: qsTr("Resume all")
+            enabled: backend.connected
+            onTriggered: backend.setColumnPaused(colRoot.column.id, false)
         }
         MenuSeparator {}
         MenuItem {

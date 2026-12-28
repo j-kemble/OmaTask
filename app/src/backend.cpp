@@ -1116,6 +1116,54 @@ void Backend::toggleTaskPaused(const QString &taskId) {
             {taskId});
 }
 
+QVariantMap Backend::columnPauseCounts(const QString &columnId) const {
+    const QString target = findColumnId(columnId);
+    int active = 0;
+    int paused = 0;
+    if (!target.isEmpty()) {
+        const auto it = m_activeTasksByColumn.constFind(target);
+        if (it != m_activeTasksByColumn.cend()) {
+            for (const QVariant &tv : it.value()) {
+                const QVariantMap task = tv.toMap();
+                const bool isDone = !task.value("completedAt").isNull() && !task.value("completedAt").toString().isEmpty();
+                if (isDone)
+                    continue;
+                const bool isPaused = !task.value("pausedAt").isNull() && !task.value("pausedAt").toString().isEmpty();
+                if (isPaused)
+                    ++paused;
+                else
+                    ++active;
+            }
+        }
+    }
+    return {{"active", active}, {"paused", paused}};
+}
+
+void Backend::setColumnPaused(const QString &columnId, bool paused) {
+    const QVariantMap column = columnById(columnId);
+    if (column.isEmpty() || column.value("done").toBool())
+        return;
+    const QString target = column.value("id").toString();
+    const auto it = m_activeTasksByColumn.constFind(target);
+    if (it == m_activeTasksByColumn.cend())
+        return;
+    QStringList ids;
+    for (const QVariant &tv : it.value()) {
+        const QVariantMap task = tv.toMap();
+        const bool isDone = !task.value("completedAt").isNull() && !task.value("completedAt").toString().isEmpty();
+        if (isDone)
+            continue;
+        const bool isPaused = !task.value("pausedAt").isNull() && !task.value("pausedAt").toString().isEmpty();
+        if (isPaused != paused)
+            ids << task.value("id").toString();
+    }
+    if (ids.isEmpty())
+        return;
+    applyOp(QJsonObject{{"type", paused ? "task.pause" : "task.resume"},
+                        {"taskIds", QJsonArray::fromStringList(ids)}},
+            ids);
+}
+
 void Backend::archiveTasks(const QStringList &taskIds) {
     if (!taskIds.isEmpty())
         applyOp(QJsonObject{{"type", "task.archive"}, {"taskIds", QJsonArray::fromStringList(taskIds)}},

@@ -83,7 +83,8 @@ the socket's write buffer is full. Waiting requests are dropped if the connectio
 `topics: []` unsubscribes. The subscription result precedes its initial events. The `board` event
 of a change can arrive before the answer to its `apply`.
 The `apply` result's `taskIds` lists created, changed, and deleted tasks. This includes surviving
-tasks whose blocker links were removed, and excludes tasks already in the requested archive state.
+tasks whose blocker links were removed, and excludes tasks already in the requested archive or
+pause state.
 
 ### Events
 
@@ -209,7 +210,9 @@ Text for people and agents by default; `--json` prints data. `-` as a value read
 reason on stderr. `--as NAME` (or `OMATASK_AS`) signs changes; `--as user` signs as the user.
 Use `--flag=value` for an option value beginning with `--`. A positional argument and an option
 cannot both set the same field.
-Archive and restore report tasks that changed and tasks already in the requested state. Delete
+Archive, restore, pause, and resume report tasks that changed and tasks already in the requested
+state. `omatask list` excludes paused tasks by default (`--include-paused true` includes them,
+tagged `[paused]`). Delete
 reports the deleted IDs; surviving tasks that lose a blocker are included in the board event.
 On a terminal, control characters in text from the board are not passed on. Output to a pipe or file is
 unchanged.
@@ -246,6 +249,24 @@ comments and new tasks wait for the user. A draft belongs to one item on one boa
 ID and its `createdAt`) and is never sent to another item with that ID. The window asks before it closes
 with drafts.
 
+### Views, toolbar, and pausing
+
+- **Scrolling-style `Tiled` view**: horizontal strip of column windows defaulting to 50% viewport
+  width with preset stops (`0.25`, `1/3`, `0.5`, `2/3`, `0.75`, `1.0`), double-column task rows when
+  a column's inner width is `>= 448px`, `120px`-overscan viewport culling, and a surgical zero-reset
+  C++ `TaskRowModel` that updates rows in place. Supports `Ctrl+Shift+Left`/`Right` (focus/scroll
+  windows), `Ctrl+Shift++`/`-` (also `Ctrl+Shift+=`/`_` to resize), `↑↓←→` / `Enter` (navigate and
+  open tasks), and `Ctrl+Shift+Wheel` focus-stepping scroll (handling vertical and Wayland/Shift-swapped
+  horizontal axes).
+- **Viewport-culled `Board` view**: arithmetic-positioned horizontal strip with `120px`-overscan
+  culling and `Ctrl+Shift+Wheel` horizontal scroll.
+- **Toolbar**: **New column** button at the top right (focuses the newly created column from the
+  authoritative `columnId` reply), and responsive collapse below `1060px` width into a `Menu ▾`
+  dropdown with a hidden filter count badge so the `760px` minimum window width fits cleanly.
+- **Task pausing ("Save for later")**: reusable `PauseButton` on open task cards, list rows, and the
+  detail drawer header (dims paused tasks and excludes them from `openCount`), plus column-wide
+  **Save all for later** / **Resume all** actions in each non-done column's `⋯` menu.
+
 ## Bar widget: `omatask.bar`
 
 Installed at `~/.config/omarchy/plugins/omatask.bar/`. Subscribes to `summary` via
@@ -268,3 +289,4 @@ quick status popup, and launches `omatask-app toggle` / `omatask-app new`.
 - Clarified request framing, subscription ordering, summary refreshes, mutation retry results, and CLI argument handling.
 - Preserved initial events under socket backpressure and clarified lexical project-folder comparison.
 - Added `pausedAt` on tasks, `task.pause` / `task.resume` ops, `omatask pause`, and `omatask list --include-paused`; excluded paused tasks from `summary` counts and default `list` output while keeping paused blockers active (Antigravity).
+- Updated `omatask-app` UI and performance: scrolling-style `Tiled` view with width presets and double-column cards, surgical C++ `TaskRowModel`, `120px`-overscan viewport culling in `Tiled` and `Board` views, **New column** toolbar button, compact `Menu ▾` toolbar below `1060px`, keyboard/wheel navigation, and per-task + column-wide pause/resume (Antigravity).

@@ -2472,6 +2472,62 @@ private slots:
 
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
+
+    void columnMenuSavesAllForLaterAndResumesAll() {
+        Connected app;
+        app.service.copy("tasks", "T-1", "T-2", {{"title", "Second todo"}, {"columnId", "todo"}});
+        app.service.copy("tasks", "T-1", "T-3", {{"title", "Active elsewhere"}, {"columnId", "in-progress"}});
+        QVERIFY(app.start());
+
+        Window w(app);
+        QVERIFY(w.isShown());
+        QCOMPARE(app.backend.openCount(), 3);
+
+        QQuickItem *menuBtn = item(w.window->contentItem(), "columnMenuButton_todo");
+        QVERIFY(menuBtn);
+        QVERIFY(QMetaObject::invokeMethod(menuBtn, "clicked"));
+
+        QQuickItem *todoCol = item(w.window->contentItem(), "boardColumn_todo");
+        QVERIFY(todoCol);
+        QObject *colMenu = nullptr;
+        QTRY_VERIFY((colMenu = todoCol->findChild<QObject *>("columnMenu_todo")) != nullptr);
+        QTRY_VERIFY(colMenu->property("opened").toBool());
+        QObject *pauseAll = colMenu->findChild<QObject *>("columnPauseAll_todo");
+        QObject *resumeAll = colMenu->findChild<QObject *>("columnResumeAll_todo");
+        QVERIFY(pauseAll && resumeAll);
+        QVERIFY(pauseAll->property("visible").toBool());
+        QVERIFY(pauseAll->property("enabled").toBool());
+        QVERIFY(!resumeAll->property("visible").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(pauseAll, "triggered"));
+        QMetaObject::invokeMethod(colMenu, "close");
+        QTRY_VERIFY(!colMenu->property("visible").toBool());
+        QTRY_COMPARE(app.service.receivedOps.size(), 1);
+        QCOMPARE(app.service.receivedOps.last().value("type").toString(), QString("task.pause"));
+        QCOMPARE(app.service.receivedOps.last().value("taskIds").toArray(), QJsonArray({"T-1", "T-2"}));
+        QTRY_COMPARE(app.backend.openCount(), 1);
+        QQuickItem *card1 = item(w.window->contentItem(), "taskCard_T-1");
+        QQuickItem *card2 = item(w.window->contentItem(), "taskCard_T-2");
+        QVERIFY(card1 && card2);
+        QTRY_VERIFY(card1->property("isPaused").toBool());
+        QTRY_VERIFY(card2->property("isPaused").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(menuBtn, "clicked"));
+        QTRY_VERIFY(colMenu->property("opened").toBool());
+        QVERIFY(!pauseAll->property("enabled").toBool());
+        QVERIFY(resumeAll->property("visible").toBool());
+        QVERIFY(resumeAll->property("enabled").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(resumeAll, "triggered"));
+        QTRY_COMPARE(app.service.receivedOps.size(), 2);
+        QCOMPARE(app.service.receivedOps.last().value("type").toString(), QString("task.resume"));
+        QCOMPARE(app.service.receivedOps.last().value("taskIds").toArray(), QJsonArray({"T-1", "T-2"}));
+        QTRY_COMPARE(app.backend.openCount(), 3);
+        QTRY_VERIFY(!card1->property("isPaused").toBool());
+        QTRY_VERIFY(!card2->property("isPaused").toBool());
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
 };
 
 QTEST_MAIN(OmaTaskTests)
