@@ -127,6 +127,7 @@ Dialog {
                     }
 
                     ToolButton {
+                        objectName: "priorityMoveUpButton"
                         visible: !pRow.confirming
                         text: "↑"
                         enabled: backend.connected && pRow.index > 0
@@ -138,6 +139,7 @@ Dialog {
                         onClicked: backend.movePriority(pRow.modelData.id, pRow.index - 1)
                     }
                     ToolButton {
+                        objectName: "priorityMoveDownButton"
                         visible: !pRow.confirming
                         text: "↓"
                         enabled: backend.connected && pRow.index < backend.priorities.length - 1

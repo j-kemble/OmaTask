@@ -1379,12 +1379,16 @@ private slots:
             QVERIFY2(fieldRect.width() >= 60.0,
                      qPrintable(QString("priorityNameField squeezed to width %1").arg(fieldRect.width())));
 
+            QQuickItem *upBtn = item(card, "priorityMoveUpButton");
+            QQuickItem *downBtn = item(card, "priorityMoveDownButton");
             QQuickItem *deleteBtn = item(card, "priorityDeleteButton");
             QQuickItem *confirmBtn = item(card, "priorityConfirmDelete");
             QQuickItem *cancelBtn = item(card, "priorityCancelDelete");
-            QVERIFY(deleteBtn && confirmBtn && cancelBtn);
+            QVERIFY(upBtn && downBtn && deleteBtn && confirmBtn && cancelBtn);
 
             if (confirming) {
+                QVERIFY(!upBtn->isVisible());
+                QVERIFY(!downBtn->isVisible());
                 QVERIFY(!deleteBtn->isVisible());
                 QVERIFY(confirmBtn->isVisible());
                 QVERIFY(cancelBtn->isVisible());
@@ -1403,19 +1407,42 @@ private slots:
                                         .arg(confirmRect.right())
                                         .arg(cancelRect.left())));
             } else {
+                QVERIFY(upBtn->isVisible());
+                QVERIFY(downBtn->isVisible());
                 QVERIFY(deleteBtn->isVisible());
                 QVERIFY(!confirmBtn->isVisible());
                 QVERIFY(!cancelBtn->isVisible());
+                const int rowIndex = card->property("index").toInt();
+                const int rowCount = app.backend.priorities().size();
+                QCOMPARE(upBtn->property("enabled").toBool(), rowIndex > 0);
+                QCOMPARE(downBtn->property("enabled").toBool(), rowIndex < rowCount - 1);
+                QRectF upRect;
+                QRectF downRect;
                 QRectF deleteRect;
+                checkInCard(card, upBtn, "priorityMoveUpButton", &upRect);
+                checkInCard(card, downBtn, "priorityMoveDownButton", &downRect);
                 checkInCard(card, deleteBtn, "priorityDeleteButton", &deleteRect);
                 if (QTest::currentTestFailed())
                     return;
-                QVERIFY2(fieldRect.right() <= deleteRect.left() + 0.5,
-                         qPrintable(QString("field right %1 overlaps delete left %2")
+                QVERIFY2(fieldRect.right() <= upRect.left() + 0.5,
+                         qPrintable(QString("field right %1 overlaps move-up left %2")
                                         .arg(fieldRect.right())
+                                        .arg(upRect.left())));
+                QVERIFY2(upRect.right() <= downRect.left() + 0.5,
+                         qPrintable(QString("move-up right %1 overlaps move-down left %2")
+                                        .arg(upRect.right())
+                                        .arg(downRect.left())));
+                QVERIFY2(downRect.right() <= deleteRect.left() + 0.5,
+                         qPrintable(QString("move-down right %1 overlaps delete left %2")
+                                        .arg(downRect.right())
                                         .arg(deleteRect.left())));
             }
         };
+
+        const qreal rowHeight = dialog->property("rowHeight").toReal();
+        const qreal rowSpacing = dialog->property("rowSpacing").toReal();
+        const qreal maxListHeight = dialog->property("maxListHeight").toReal();
+        QVERIFY(rowHeight > 0.0 && rowSpacing >= 0.0 && maxListHeight > rowHeight);
 
         // 1. Default non-scrolling state: wait for delegates and layout to settle.
         QTRY_VERIFY([&] {
@@ -1426,7 +1453,7 @@ private slots:
         QQuickItem *list = item(w.window->contentItem(), "priorityList");
         QQuickItem *scrollBar = item(w.window->contentItem(), "priorityListScrollBar");
         QVERIFY(list && scrollBar);
-        QTRY_VERIFY(list->height() > 0 && list->height() < 300.0);
+        QTRY_VERIFY(list->height() > 0 && list->height() < maxListHeight);
         QVERIFY(list->property("contentHeight").toReal() <= list->height() + 0.5);
 
         const auto initialRows = collectRows();
@@ -1459,9 +1486,11 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(cancelBtn, "clicked"));
         QTRY_VERIFY(!cancelBtn->isVisible());
 
-        // 3. Overflow state (>6 priorities): ListView caps at 300px and engages vertical ScrollBar.
+        // 3. Overflow state: ListView caps at maxListHeight and engages vertical ScrollBar.
+        const int minVisibleRows = std::max(1, int((maxListHeight + rowSpacing) / (rowHeight + rowSpacing)));
+        const int overflowCount = minVisibleRows + 2;
         QJsonArray manyPriorities;
-        for (int i = 0; i < 8; ++i) {
+        for (int i = 0; i < overflowCount; ++i) {
             manyPriorities.append(QJsonObject{
                 {"id", QString("prio-%1").arg(i + 1)},
                 {"formerIds", QJsonArray{}},
@@ -1473,14 +1502,14 @@ private slots:
         app.service.board.insert("priorities", manyPriorities);
         app.service.pushBoard();
 
-        QTRY_COMPARE(app.backend.priorities().size(), 8);
-        QTRY_VERIFY(list->height() >= 299.5 && list->height() <= 300.5);
+        QTRY_COMPARE(app.backend.priorities().size(), overflowCount);
+        QTRY_VERIFY(list->height() >= maxListHeight - 0.5 && list->height() <= maxListHeight + 0.5);
         QTRY_VERIFY(list->property("contentHeight").toReal() > list->height() + 0.5);
         QTRY_VERIFY(scrollBar->property("size").toReal() > 0.0 && scrollBar->property("size").toReal() < 1.0);
         QTRY_VERIFY(scrollBar->isVisible());
         QTRY_VERIFY([&] {
             const auto rows = collectRows();
-            return rows.size() >= 6 && allRowsLaidOut(rows);
+            return rows.size() >= minVisibleRows && allRowsLaidOut(rows);
         }());
         for (QQuickItem *card : collectRows()) {
             verifyRowFits(card, false);
