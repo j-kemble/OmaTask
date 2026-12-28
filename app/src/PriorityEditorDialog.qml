@@ -40,11 +40,13 @@ Dialog {
         }
 
         ListView {
+            id: prioList
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(280, Math.max(80, backend.priorities.length * 46))
+            Layout.preferredHeight: Math.min(300, Math.max(80, backend.priorities.length * 44 + Math.max(0, backend.priorities.length - 1) * 6))
             clip: true
             spacing: 6
             model: backend.priorities
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
             delegate: Rectangle {
                 id: pRow
@@ -52,25 +54,30 @@ Dialog {
                 required property int index
                 readonly property bool confirming: dlg.confirmingId === modelData.id
                 width: ListView.view.width
-                height: 40
+                height: 44
                 radius: Math.min(6, theme.radius)
                 color: Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.03))
                 border.width: 1
-                border.color: theme.colors.selection
+                border.color: pName.activeFocus ? theme.accent : theme.colors.selection
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 8
+                    anchors.leftMargin: 10
                     anchors.rightMargin: 6
-                    spacing: 6
+                    spacing: 8
 
                     Rectangle {
-                        Layout.preferredWidth: 14
-                        Layout.preferredHeight: 14
-                        radius: 7
+                        Layout.preferredWidth: 16
+                        Layout.preferredHeight: 16
+                        Layout.alignment: Qt.AlignVCenter
+                        radius: 8
                         color: backend.toneColor(pRow.modelData.tone || "muted", theme.light, theme.colors)
+                        border.width: rowDotMouse.containsMouse ? 1.5 : 0
+                        border.color: theme.foreground
                         MouseArea {
+                            id: rowDotMouse
                             anchors.fill: parent
+                            hoverEnabled: true
                             enabled: backend.connected
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
@@ -83,10 +90,29 @@ Dialog {
 
                     TextField {
                         id: pName
+                        objectName: "priorityNameField"
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 60
+                        Layout.preferredHeight: 32
+                        Layout.alignment: Qt.AlignVCenter
                         text: pRow.modelData.name
                         enabled: backend.connected
                         maximumLength: 40
+                        font.pixelSize: 14
+                        verticalAlignment: TextInput.AlignVCenter
+                        leftPadding: 8
+                        rightPadding: 8
+                        topPadding: 0
+                        bottomPadding: 0
+                        selectByMouse: true
+                        background: Rectangle {
+                            radius: Math.min(4, theme.radius)
+                            color: pName.activeFocus
+                                ? Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.07))
+                                : (pName.hovered
+                                    ? Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.04))
+                                    : "transparent")
+                        }
                         onEditingFinished: {
                             if (text.trim() !== "" && text.trim() !== pRow.modelData.name)
                                 backend.updatePriority(pRow.modelData.id, text.trim(), pRow.modelData.tone)
@@ -97,8 +123,9 @@ Dialog {
                         visible: !pRow.confirming
                         text: "↑"
                         enabled: backend.connected && pRow.index > 0
-                        implicitWidth: 26
-                        implicitHeight: 26
+                        implicitWidth: 28
+                        implicitHeight: 28
+                        Layout.alignment: Qt.AlignVCenter
                         padding: 0
                         focusPolicy: Qt.NoFocus
                         onClicked: backend.movePriority(pRow.modelData.id, pRow.index - 1)
@@ -107,8 +134,9 @@ Dialog {
                         visible: !pRow.confirming
                         text: "↓"
                         enabled: backend.connected && pRow.index < backend.priorities.length - 1
-                        implicitWidth: 26
-                        implicitHeight: 26
+                        implicitWidth: 28
+                        implicitHeight: 28
+                        Layout.alignment: Qt.AlignVCenter
                         padding: 0
                         focusPolicy: Qt.NoFocus
                         onClicked: backend.movePriority(pRow.modelData.id, pRow.index + 1)
@@ -117,8 +145,9 @@ Dialog {
                         visible: !pRow.confirming
                         text: "×"
                         enabled: backend.connected
-                        implicitWidth: 26
-                        implicitHeight: 26
+                        implicitWidth: 28
+                        implicitHeight: 28
+                        Layout.alignment: Qt.AlignVCenter
                         padding: 0
                         focusPolicy: Qt.NoFocus
                         onClicked: dlg.confirmingId = pRow.modelData.id
@@ -127,7 +156,8 @@ Dialog {
                         visible: pRow.confirming
                         text: qsTr("Confirm delete")
                         enabled: backend.connected
-                        implicitHeight: 34
+                        implicitHeight: 30
+                        Layout.alignment: Qt.AlignVCenter
                         focusPolicy: Qt.NoFocus
                         Material.roundedScale: theme.radius
                         onClicked: {
@@ -139,7 +169,8 @@ Dialog {
                         visible: pRow.confirming
                         text: qsTr("Cancel")
                         flat: true
-                        implicitHeight: 34
+                        implicitHeight: 30
+                        Layout.alignment: Qt.AlignVCenter
                         focusPolicy: Qt.NoFocus
                         Material.roundedScale: theme.radius
                         onClicked: dlg.confirmingId = ""
@@ -150,15 +181,21 @@ Dialog {
 
         RowLayout {
             Layout.fillWidth: true
+            Layout.leftMargin: 10
             spacing: 8
 
             Rectangle {
-                Layout.preferredWidth: 20
-                Layout.preferredHeight: 20
-                radius: 10
+                Layout.preferredWidth: 16
+                Layout.preferredHeight: 16
+                Layout.alignment: Qt.AlignVCenter
+                radius: 8
                 color: backend.toneColor(dlg.newTone, theme.light, theme.colors)
+                border.width: newDotMouse.containsMouse ? 1.5 : 0
+                border.color: theme.foreground
                 MouseArea {
+                    id: newDotMouse
                     anchors.fill: parent
+                    hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
                         var tones = backend.tones
@@ -170,6 +207,7 @@ Dialog {
             TextField {
                 id: addPrioField
                 Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
                 placeholderText: qsTr("New priority name")
                 maximumLength: 40
                 onAccepted: addPrioBtn.clicked()
@@ -177,6 +215,7 @@ Dialog {
 
             AccentButton {
                 id: addPrioBtn
+                Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Add")
                 enabled: backend.connected && addPrioField.text.trim() !== "" && backend.priorities.length < 12
                 onClicked: {

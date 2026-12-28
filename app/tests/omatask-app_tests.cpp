@@ -1309,6 +1309,49 @@ private slots:
         QTRY_VERIFY(app.backend.taskById("T-1").isEmpty());
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
+
+    void priorityEditorRowsFitWithoutClipping() {
+        Connected app;
+        QVERIFY(app.start());
+        Window w(app);
+        QVERIFY(w.isShown());
+        QObject *dialog = w.find("priorityEditor");
+        QVERIFY(dialog);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QTRY_VERIFY(w.isOpen("priorityEditor"));
+        QTest::qWait(150);
+
+        QList<QQuickItem *> fields;
+        std::function<void(QQuickItem *)> collect = [&](QQuickItem *root) {
+            if (!root)
+                return;
+            if (root->objectName() == "priorityNameField" && root->isVisible())
+                fields << root;
+            for (QQuickItem *child : root->childItems())
+                collect(child);
+        };
+        collect(w.window->contentItem());
+        QCOMPARE(fields.size(), app.backend.priorities().size());
+        for (QQuickItem *field : fields) {
+            QQuickItem *row = field->parentItem();
+            QVERIFY(row);
+            QQuickItem *card = row->parentItem();
+            QVERIFY(card);
+            QVERIFY2(field->height() <= card->height(),
+                     qPrintable(QString("field height %1 exceeds row height %2")
+                                    .arg(field->height())
+                                    .arg(card->height())));
+            QVERIFY2(field->y() >= 0 && field->y() + field->height() <= row->height() + 0.5,
+                     qPrintable(QString("field [%1, %2] overflows row height %3")
+                                    .arg(field->y())
+                                    .arg(field->y() + field->height())
+                                    .arg(row->height())));
+        }
+
+        QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
 };
 
 QTEST_MAIN(OmaTaskTests)
