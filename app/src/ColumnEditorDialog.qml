@@ -194,10 +194,11 @@ Dialog {
                 onClicked: {
                     var wip = parseInt(wipField.text.trim(), 10)
                     if (isNaN(wip) || wip <= 0) wip = 0
-                    if (dlg.editingId === "")
+                    if (dlg.editingId === "") {
                         backend.createColumn(nameField.text.trim(), dlg.selectedTone, doneSwitch.checked, wip)
-                    else
+                    } else {
                         backend.updateColumn(dlg.editingId, nameField.text.trim(), dlg.selectedTone, doneSwitch.checked, wip)
+                    }
                     dlg.close()
                 }
             }

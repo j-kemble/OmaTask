@@ -125,9 +125,11 @@ Item {
                             required property var modelData
                             readonly property var pObj: backend.priorityById(modelData.priority || "")
                             readonly property bool isDone: Boolean(modelData.completedAt)
+                            readonly property bool isPaused: Boolean(modelData && modelData.pausedAt)
                             readonly property bool isSelected: hostWindow.openTaskId === modelData.id
                             Layout.fillWidth: true
                             implicitHeight: 40
+                            opacity: isPaused ? 0.48 : 1.0
                             radius: Math.min(6, theme.radius)
                             color: isSelected
                                 ? Qt.tint(theme.background, Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.14))
@@ -202,6 +204,21 @@ Item {
                                     text: rowRect.modelData.assignee && rowRect.modelData.assignee.name ? "@" + rowRect.modelData.assignee.name : ""
                                     font.pixelSize: 11
                                     color: theme.colors.muted
+                                }
+
+                                SafeLabel {
+                                    visible: rowRect.isPaused
+                                    text: qsTr("Paused")
+                                    font.pixelSize: 11
+                                    color: theme.colors.muted
+                                }
+
+                                PauseButton {
+                                    compact: true
+                                    paused: rowRect.isPaused
+                                    visible: !rowRect.isDone
+                                    enabled: backend.connected
+                                    onPauseToggled: backend.toggleTaskPaused(rowRect.modelData.id)
                                 }
                             }
                         }

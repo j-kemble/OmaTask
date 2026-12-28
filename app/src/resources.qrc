@@ -6,6 +6,7 @@
         <file alias="SafeComboBox.qml">SafeComboBox.qml</file>
         <file alias="SafeMenuItem.qml">SafeMenuItem.qml</file>
         <file alias="AccentButton.qml">AccentButton.qml</file>
+        <file alias="PauseButton.qml">PauseButton.qml</file>
         <file alias="DueDatePicker.qml">DueDatePicker.qml</file>
         <file alias="TaskCard.qml">TaskCard.qml</file>
         <file alias="BoardColumn.qml">BoardColumn.qml</file>

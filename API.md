@@ -83,7 +83,8 @@ the socket's write buffer is full. Waiting requests are dropped if the connectio
 `topics: []` unsubscribes. The subscription result precedes its initial events. The `board` event
 of a change can arrive before the answer to its `apply`.
 The `apply` result's `taskIds` lists created, changed, and deleted tasks. This includes surviving
-tasks whose blocker links were removed, and excludes tasks already in the requested archive state.
+tasks whose blocker links were removed, and excludes tasks already in the requested archive or
+pause state.
 
 ### Events
 
@@ -93,7 +94,7 @@ tasks whose blocker links were removed, and excludes tasks already in the reques
   the subset of those IDs an agent changed last (for a highlight). Compare `board.revision` to
   ignore stale data.
 - `summary`: `{revision, open, overdue, dueToday, columns: [{id, name, tone, done, count}]}`. Counts
-  leave out archived tasks. `open` counts tasks that are not completed. Sent when a value other than
+  leave out archived and paused tasks. `open` counts tasks that are neither completed nor paused. Sent when a value other than
   `revision` changes and when the service detects a new local date, including when the counts match
   the previous day's. The bar widget should use only this.
 
@@ -137,14 +138,16 @@ Task     { id: "T-12", title, description, columnId, priority: Priority.id|"none
            project: {id, name}|null, assignee: Actor|null, dueDate: "YYYY-MM-DD"|null,
            blockedBy: Task.id[], checklist: {id, text, done}[], comments: {id, author, body, at}[],
            activity: {at, actor, text}[], createdBy: Actor, createdAt, updatedAt,
-           completedAt|null, completedFrom|null, archivedAt|null }
+           completedAt|null, completedFrom|null, pausedAt|null, archivedAt|null }
 Note     { id: "N-3", title, body, createdBy, createdAt, updatedBy, updatedAt }
 Actor    { kind: "user"|"agent", name, agentId?, provider? }   // provider: "claude", "codex", ...
 ```
 
 - The order of a column's tasks is their order in `board.tasks`, archived ones left out.
-- A task is archived when `archivedAt` is set, completed when `completedAt` is set. Moving a task into a
-  `done` column completes it; moving it out reopens it.
+- A task is archived when `archivedAt` is set, completed when `completedAt` is set, paused when
+  `pausedAt` is set. Moving a task into a `done` column completes it and clears `pausedAt`; moving it
+  out reopens it. Archiving a task also clears `pausedAt`, and completed or archived tasks cannot be
+  paused. Paused tasks still block dependents.
 - Renaming a column or priority changes its `id` and keeps the old one in `formerIds`. Look up a
   remembered ID in both.
 - A task is blocked while a task in `blockedBy` is neither completed nor archived.
@@ -167,6 +170,7 @@ column. `index` is zero-based. `?` marks optional fields.
 | `task.create` | `fields: {title, description?, priority?, labels?, project?, assignee?, dueDate?, blockedBy?}, checklist?: string[], columnId?, placement?` |
 | `task.update` | `taskId, fields?: {any of the above}, addLabels?, removeLabels?, addBlockers?, removeBlockers?, expect?: {title?, description?}` |
 | `task.move` | `taskId, columnId?, placement?` |
+| `task.pause`, `task.resume` | `taskIds` |
 | `task.archive`, `task.restore`, `task.delete` | `taskIds` |
 | `comment.add` / `comment.delete` | `taskId, body` / `taskId, commentId` |
 | `checklist.add` | `taskId, text` |
@@ -206,13 +210,15 @@ Text for people and agents by default; `--json` prints data. `-` as a value read
 reason on stderr. `--as NAME` (or `OMATASK_AS`) signs changes; `--as user` signs as the user.
 Use `--flag=value` for an option value beginning with `--`. A positional argument and an option
 cannot both set the same field.
-Archive and restore report tasks that changed and tasks already in the requested state. Delete
+Archive, restore, pause, and resume report tasks that changed and tasks already in the requested
+state. `omatask list` excludes paused tasks by default (`--include-paused true` includes them,
+tagged `[paused]`). Delete
 reports the deleted IDs; surviving tasks that lose a blocker are included in the board event.
 On a terminal, control characters in text from the board are not passed on. Output to a pipe or file is
 unchanged.
 
 ```
-omatask list | get | create | update | move | comment | checklist | archive
+omatask list | get | create | update | move | comment | checklist | pause | archive
 omatask columns | priorities | projects        list, create, update, move (not projects), delete
 omatask notes-read | notes-write
 omatask board                                  the whole board as JSON
@@ -243,6 +249,24 @@ comments and new tasks wait for the user. A draft belongs to one item on one boa
 ID and its `createdAt`) and is never sent to another item with that ID. The window asks before it closes
 with drafts.
 
+### Views, toolbar, and pausing
+
+- **Scrolling-style `Tiled` view**: horizontal strip of column windows defaulting to 50% viewport
+  width with preset stops (`0.25`, `1/3`, `0.5`, `2/3`, `0.75`, `1.0`), double-column task rows when
+  a column's inner width is `>= 448px`, `120px`-overscan viewport culling, and a surgical zero-reset
+  C++ `TaskRowModel` that updates rows in place. Supports `Ctrl+Shift+Left`/`Right` (focus/scroll
+  windows), `Ctrl+Shift++`/`-` (also `Ctrl+Shift+=`/`_` to resize), `↑↓←→` / `Enter` (navigate and
+  open tasks), and `Ctrl+Shift+Wheel` focus-stepping scroll (handling vertical and Wayland/Shift-swapped
+  horizontal axes).
+- **Viewport-culled `Board` view**: arithmetic-positioned horizontal strip with `120px`-overscan
+  culling and `Ctrl+Shift+Wheel` horizontal scroll.
+- **Toolbar**: **New column** button at the top right (focuses the newly created column from the
+  authoritative `columnId` reply), and responsive collapse below `1060px` width into a `Menu ▾`
+  dropdown with a hidden filter count badge so the `760px` minimum window width fits cleanly.
+- **Task pausing ("Save for later")**: reusable `PauseButton` on open task cards, list rows, and the
+  detail drawer header (dims paused tasks and excludes them from `openCount`), plus column-wide
+  **Save all for later** / **Resume all** actions in each non-done column's `⋯` menu.
+
 ## Bar widget: `omatask.bar`
 
 Installed at `~/.config/omarchy/plugins/omatask.bar/`. Subscribes to `summary` via
@@ -264,3 +288,5 @@ quick status popup, and launches `omatask-app toggle` / `omatask-app new`.
 - Renamed project from Task View to OmaTask: CLI `omatask`, app `omatask-app`, service `omatask.service`, bar widget `omatask.bar`, skill `omatask`, data/socket paths under `omatask`, and `OMATASK_*` environment variables (Antigravity).
 - Clarified request framing, subscription ordering, summary refreshes, mutation retry results, and CLI argument handling.
 - Preserved initial events under socket backpressure and clarified lexical project-folder comparison.
+- Added `pausedAt` on tasks, `task.pause` / `task.resume` ops, `omatask pause`, and `omatask list --include-paused`; excluded paused tasks from `summary` counts and default `list` output while keeping paused blockers active (Antigravity).
+- Updated `omatask-app` UI and performance: scrolling-style `Tiled` view with width presets and double-column cards, surgical C++ `TaskRowModel`, `120px`-overscan viewport culling in `Tiled` and `Board` views, **New column** toolbar button, compact `Menu ▾` toolbar below `1060px`, keyboard/wheel navigation, and per-task + column-wide pause/resume (Antigravity).

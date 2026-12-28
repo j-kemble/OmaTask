@@ -22,7 +22,7 @@ class Backend : public QObject {
     Q_PROPERTY(int revision READ revision NOTIFY boardChanged)
     Q_PROPERTY(QString notice READ notice NOTIFY boardChanged)
     Q_PROPERTY(QVariantList columns READ columns NOTIFY columnsChanged)
-    Q_PROPERTY(QVariantList priorities READ priorities NOTIFY boardChanged)
+    Q_PROPERTY(QVariantList priorities READ priorities NOTIFY prioritiesChanged)
     Q_PROPERTY(QVariantList projects READ projects NOTIFY boardChanged)
     Q_PROPERTY(QVariantList notes READ notes NOTIFY boardChanged)
     Q_PROPERTY(int openCount READ openCount NOTIFY boardChanged)
@@ -91,6 +91,7 @@ public:
     Q_INVOKABLE QVariantList blocksForTask(const QString &taskId) const;
     Q_INVOKABLE QVariantList blockerCandidatesForTask(const QString &taskId) const;
     Q_INVOKABLE bool canToggleDone(const QString &taskId) const;
+    Q_INVOKABLE QVariantMap columnPauseCounts(const QString &columnId) const;
     Q_INVOKABLE QColor toneColor(const QString &tone, bool light, const QVariantMap &themeColors) const;
     Q_INVOKABLE QString formatDueDate(const QString &dueDate) const;
     Q_INVOKABLE int dueDateUrgency(const QString &dueDate) const; // 0=normal, 1=today, 2=overdue
@@ -139,6 +140,8 @@ public:
                                         const QStringList &removeBlockers);
     Q_INVOKABLE void moveTask(const QString &taskId, const QString &columnId, const QVariant &placement);
     Q_INVOKABLE void toggleTaskDone(const QString &taskId);
+    Q_INVOKABLE void toggleTaskPaused(const QString &taskId);
+    Q_INVOKABLE void setColumnPaused(const QString &columnId, bool paused);
     Q_INVOKABLE void archiveTasks(const QStringList &taskIds);
     Q_INVOKABLE void restoreTasks(const QStringList &taskIds);
     Q_INVOKABLE void deleteTasks(const QStringList &taskIds);
@@ -186,10 +189,12 @@ signals:
     void boardChanged();
     // Only when the columns themselves differ, so that the column views are not rebuilt by other changes.
     void columnsChanged();
+    void prioritiesChanged();
     void highlightedChanged();
     void toastChanged();
     void conflictChanged();
     void noteCreated(const QString &noteId);
+    void columnCreated(const QString &columnId);
     // Always after `createTask` has returned its token.
     void taskCreateFinished(int token, bool ok, const QString &message);
     void draftsChanged();

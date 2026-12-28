@@ -204,3 +204,31 @@ it("watches, survives a restart of the service, and says when it is down", async
   expect((await run(["board"])).out).toBe(board);
   expect((await run(["status"])).out).toContain(path.join(dir, "data"));
 });
+
+it("pauses and resumes tasks, hiding paused tasks from list by default", async () => {
+  const { taskIds: [id] } = await json("create", "Someday task");
+  expect(await run(["pause", id])).toEqual({ code: 0, out: `Paused: ${id}.\n`, err: "" });
+  expect(await run(["pause", id])).toEqual({ code: 0, out: `Already paused: ${id}.\n`, err: "" });
+
+  const defaultList = await run(["list", "--query", "Someday task"]);
+  expect(defaultList.code).toBe(0);
+  expect(defaultList.out).not.toContain(id);
+
+  const includedList = await run(["list", "--query", "Someday task", "--include-paused", "true"]);
+  expect(includedList.code).toBe(0);
+  expect(includedList.out).toContain(id);
+  expect(includedList.out).toContain("[paused]");
+
+  const detail = await run(["get", id]);
+  expect(detail.code).toBe(0);
+  expect(detail.out).toContain("Status: paused");
+  expect(detail.out).toContain("Paused:");
+
+  expect(await run(["pause", id, "resume"])).toEqual({ code: 0, out: `Resumed: ${id}.\n`, err: "" });
+  expect(await run(["pause", id, "resume"])).toEqual({ code: 0, out: `Already active: ${id}.\n`, err: "" });
+
+  const resumedList = await run(["list", "--query", "Someday task"]);
+  expect(resumedList.code).toBe(0);
+  expect(resumedList.out).toContain(id);
+  expect(resumedList.out).not.toContain("[paused]");
+});

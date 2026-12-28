@@ -137,6 +137,7 @@ const taskSchema = z.object({
   completedAt: z.string().nullable(),
   /** The open column it was completed from. Reopening returns it there. */
   completedFrom: z.string().nullable().default(null),
+  pausedAt: z.string().nullable().default(null),
   archivedAt: z.string().nullable(),
 });
 export type Task = z.infer<typeof taskSchema>;

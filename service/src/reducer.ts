@@ -138,6 +138,7 @@ function landing(board: Board, task: Task, column: Column, now: string) {
     columnId: column.id,
     completedAt: completion(column, task.completedAt, now),
     completedFrom: column.done ? left : null,
+    pausedAt: column.done ? null : task.pausedAt,
   };
 }
 
@@ -335,6 +336,7 @@ function apply(board: Board, op: BoardOp, ctx: OpContext): OpResult {
         updatedAt: ctx.now,
         completedAt: completion(column, null, ctx.now),
         completedFrom: null,
+        pausedAt: null,
         archivedAt: null,
       };
       return {
@@ -398,6 +400,34 @@ function apply(board: Board, op: BoardOp, ctx: OpContext): OpResult {
         taskIds: [task.id],
       };
     }
+    case "task.pause":
+    case "task.resume": {
+      const pause = op.type === "task.pause";
+      const byId = new Map(board.tasks.map((task) => [task.id, task]));
+      const taskIds = unique(op.taskIds).filter((id) => {
+        const task = byId.get(id);
+        if (!task) throw new BoardError(`Task ${id} does not exist`);
+        if (pause && task.archivedAt) {
+          throw new BoardError(`Task ${id} is archived. Restore it first.`);
+        }
+        if (pause && task.completedAt) {
+          throw new BoardError(`Task ${id} is already completed.`);
+        }
+        return Boolean(task.pausedAt) !== pause;
+      });
+      const changed = new Set(taskIds);
+      return {
+        board: {
+          ...board,
+          tasks: board.tasks.map((task) => {
+            if (!changed.has(task.id)) return task;
+            const next = { ...task, pausedAt: pause ? ctx.now : null };
+            return withActivity(next, ctx, pause ? "paused" : "resumed");
+          }),
+        },
+        taskIds,
+      };
+    }
     case "task.archive":
     case "task.restore": {
       const archive = op.type === "task.archive";
@@ -413,7 +443,11 @@ function apply(board: Board, op: BoardOp, ctx: OpContext): OpResult {
           ...board,
           tasks: board.tasks.map((task) => {
             if (!changed.has(task.id)) return task;
-            const next = { ...task, archivedAt: archive ? ctx.now : null };
+            const next = {
+              ...task,
+              archivedAt: archive ? ctx.now : null,
+              ...(archive ? { pausedAt: null } : {}),
+            };
             return withActivity(next, ctx, archive ? "archived" : "restored");
           }),
         },
@@ -523,11 +557,14 @@ function apply(board: Board, op: BoardOp, ctx: OpContext): OpResult {
       const tasks = board.tasks.map((task) => {
         if (task.columnId !== column.id) return task;
         const completedAt = completion(next, task.completedAt, ctx.now);
-        if (completedAt === task.completedAt) return task;
+        const pausedAt = next.done ? null : task.pausedAt;
+        if (completedAt === task.completedAt && pausedAt === task.pausedAt) return task;
         taskIds.push(task.id);
+        const updatedTask = { ...task, completedAt, pausedAt };
+        if (completedAt === task.completedAt) return updatedTask;
         const text = next.done ? "completed" : "reopened";
         const reason = `${text}: ${next.name} is ${next.done ? "now" : "no longer"} a done column`;
-        return withActivity({ ...task, completedAt }, ctx, reason);
+        return withActivity(updatedTask, ctx, reason);
       });
       const columns = board.columns.map((other) => (other.id === column.id ? next : other));
       const updated = { ...board, columns, tasks };

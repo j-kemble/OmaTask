@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "taskrowmodel.h"
 
 #include <QJSValue>
 #include <QClipboard>
@@ -8,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QLocale>
+#include <QQmlEngine>
 #include <QSet>
 #include <QUuid>
 #include <algorithm>
@@ -56,6 +58,9 @@ QString wantedText(const QString &kind, const QString &field, const QString &tex
 } // namespace
 
 Backend::Backend(QObject *parent) : QObject(parent) {
+    static const int taskRowModelType = qmlRegisterType<TaskRowModel>("OmaTask", 1, 0, "TaskRowModel");
+    Q_UNUSED(taskRowModelType);
+
     m_highlightTimer.setSingleShot(true);
     m_highlightTimer.setInterval(2500);
     connect(&m_highlightTimer, &QTimer::timeout, this, [this] {
@@ -140,7 +145,9 @@ void Backend::loadBoardObject(const QJsonObject &board, const QJsonObject &sessi
     m_columns = columns;
     m_tasks = board.value("tasks").toArray().toVariantList();
     m_serverTasks = m_tasks;
-    m_priorities = board.value("priorities").toArray().toVariantList();
+    const QVariantList priorities = board.value("priorities").toArray().toVariantList();
+    const bool prioritiesDiffer = priorities != m_priorities;
+    m_priorities = priorities;
     m_projects = board.value("projects").toArray().toVariantList();
     m_notes = board.value("notes").toArray().toVariantList();
     m_loaded = true;
@@ -148,6 +155,8 @@ void Backend::loadBoardObject(const QJsonObject &board, const QJsonObject &sessi
     recomputeDerived();
     if (columnsDiffer)
         emit columnsChanged();
+    if (prioritiesDiffer)
+        emit prioritiesChanged();
     emit boardChanged();
 
     const QJsonArray byAgent = change.value("byAgent").toArray();
@@ -208,12 +217,13 @@ void Backend::recomputeDerived() {
         const QVariantMap task = tv.toMap();
         const bool isArchived = !task.value("archivedAt").isNull() && !task.value("archivedAt").toString().isEmpty();
         const bool isDone = !task.value("completedAt").isNull() && !task.value("completedAt").toString().isEmpty();
+        const bool isPaused = !task.value("pausedAt").isNull() && !task.value("pausedAt").toString().isEmpty();
         m_tasksById.insert(task.value("id").toString(), task);
         if (isArchived) {
             m_archivedTasks << tv;
         } else {
             m_activeTasksByColumn[task.value("columnId").toString()] << tv;
-            if (!isDone)
+            if (!isDone && !isPaused)
                 ++open;
         }
 
@@ -1092,6 +1102,68 @@ void Backend::toggleTaskDone(const QString &taskId) {
         moveTask(taskId, targetColumnId, "top");
 }
 
+void Backend::toggleTaskPaused(const QString &taskId) {
+    const QVariantMap task = taskById(taskId);
+    if (task.isEmpty())
+        return;
+    const bool isArchived = !task.value("archivedAt").isNull() && !task.value("archivedAt").toString().isEmpty();
+    const bool isDone = !task.value("completedAt").isNull() && !task.value("completedAt").toString().isEmpty();
+    if (isArchived || isDone)
+        return;
+    const bool isPaused = !task.value("pausedAt").isNull() && !task.value("pausedAt").toString().isEmpty();
+    applyOp(QJsonObject{{"type", isPaused ? "task.resume" : "task.pause"},
+                        {"taskIds", QJsonArray{taskId}}},
+            {taskId});
+}
+
+QVariantMap Backend::columnPauseCounts(const QString &columnId) const {
+    const QString target = findColumnId(columnId);
+    int active = 0;
+    int paused = 0;
+    if (!target.isEmpty()) {
+        const auto it = m_activeTasksByColumn.constFind(target);
+        if (it != m_activeTasksByColumn.cend()) {
+            for (const QVariant &tv : it.value()) {
+                const QVariantMap task = tv.toMap();
+                const bool isDone = !task.value("completedAt").isNull() && !task.value("completedAt").toString().isEmpty();
+                if (isDone)
+                    continue;
+                const bool isPaused = !task.value("pausedAt").isNull() && !task.value("pausedAt").toString().isEmpty();
+                if (isPaused)
+                    ++paused;
+                else
+                    ++active;
+            }
+        }
+    }
+    return {{"active", active}, {"paused", paused}};
+}
+
+void Backend::setColumnPaused(const QString &columnId, bool paused) {
+    const QVariantMap column = columnById(columnId);
+    if (column.isEmpty() || column.value("done").toBool())
+        return;
+    const QString target = column.value("id").toString();
+    const auto it = m_activeTasksByColumn.constFind(target);
+    if (it == m_activeTasksByColumn.cend())
+        return;
+    QStringList ids;
+    for (const QVariant &tv : it.value()) {
+        const QVariantMap task = tv.toMap();
+        const bool isDone = !task.value("completedAt").isNull() && !task.value("completedAt").toString().isEmpty();
+        if (isDone)
+            continue;
+        const bool isPaused = !task.value("pausedAt").isNull() && !task.value("pausedAt").toString().isEmpty();
+        if (isPaused != paused)
+            ids << task.value("id").toString();
+    }
+    if (ids.isEmpty())
+        return;
+    applyOp(QJsonObject{{"type", paused ? "task.pause" : "task.resume"},
+                        {"taskIds", QJsonArray::fromStringList(ids)}},
+            ids);
+}
+
 void Backend::archiveTasks(const QStringList &taskIds) {
     if (!taskIds.isEmpty())
         applyOp(QJsonObject{{"type", "task.archive"}, {"taskIds", QJsonArray::fromStringList(taskIds)}},
@@ -1167,7 +1239,13 @@ void Backend::createColumn(const QString &name, const QString &tone, bool done, 
                    {"tone", tone.isEmpty() ? "muted" : tone},
                    {"done", done},
                    {"wipLimit", wipLimit > 0 ? QJsonValue(wipLimit) : QJsonValue::Null}};
-    applyOp(op);
+    applyOp(op, {}, [this](bool ok, const QJsonObject &res, const QString &, const QString &) {
+        if (ok) {
+            const QString columnId = res.value("columnId").toString();
+            if (!columnId.isEmpty())
+                emit columnCreated(columnId);
+        }
+    });
 }
 
 void Backend::updateColumn(const QString &columnId, const QString &name, const QString &tone, bool done,

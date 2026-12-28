@@ -15,6 +15,7 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QWheelEvent>
 #include <QtTest>
 #include <functional>
 #include <memory>
@@ -22,6 +23,7 @@
 
 #include "backend.h"
 #include "singleinstance.h"
+#include "taskrowmodel.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -201,6 +203,7 @@ QJsonObject sampleBoard(int rev = 1) {
                  {"updatedAt", "2026-12-27T12:00:00Z"},
                  {"completedAt", QJsonValue::Null},
                  {"completedFrom", QJsonValue::Null},
+                 {"pausedAt", QJsonValue::Null},
                  {"archivedAt", QJsonValue::Null},
              },
          }},
@@ -387,6 +390,7 @@ private:
         const int nextRev = board.value("revision").toInt() + 1;
         board.insert("revision", nextRev);
         QJsonArray taskIds;
+        QString createdColumnId;
         if (type == "task.create") {
             QJsonArray tasks = board.value("tasks").toArray();
             const QString newId = QString("T-%1").arg(tasks.size() + 1);
@@ -422,6 +426,13 @@ private:
                                         {"at", "2026-12-27T12:06:00Z"}});
             edit("tasks", taskId, {{"comments", comments}});
             taskIds.append(taskId);
+        } else if (type == "task.pause" || type == "task.resume") {
+            const bool pause = type == "task.pause";
+            taskIds = op.value("taskIds").toArray();
+            for (const QJsonValue &idVar : taskIds) {
+                edit("tasks", idVar.toString(),
+                     {{"pausedAt", pause ? QJsonValue("2026-12-28T12:00:00Z") : QJsonValue::Null}});
+            }
         } else if (type == "task.delete") {
             taskIds = op.value("taskIds").toArray();
             QJsonArray kept;
@@ -429,8 +440,24 @@ private:
                 if (!taskIds.contains(task.toObject().value("id")))
                     kept.append(task);
             board.insert("tasks", kept);
+        } else if (type == "column.create") {
+            QJsonArray cols = board.value("columns").toArray();
+            const QString newId = QString("col-%1").arg(cols.size() + 1);
+            cols.append(QJsonObject{
+                {"id", newId},
+                {"formerIds", QJsonArray{}},
+                {"name", op.value("name").toString()},
+                {"tone", op.value("tone").toString("muted")},
+                {"done", op.value("done").toBool()},
+                {"wipLimit", op.value("wipLimit").isUndefined() ? QJsonValue::Null : op.value("wipLimit")},
+            });
+            board.insert("columns", cols);
+            createdColumnId = newId;
         }
-        sendReply(sock, id, QJsonObject{{"result", QJsonObject{{"revision", nextRev}, {"taskIds", taskIds}}}});
+        QJsonObject result{{"revision", nextRev}, {"taskIds", taskIds}};
+        if (!createdColumnId.isEmpty())
+            result.insert("columnId", createdColumnId);
+        sendReply(sock, id, QJsonObject{{"result", result}});
         pushBoard(QJsonObject{{"taskIds", taskIds}, {"noteIds", QJsonArray{}}, {"byAgent", QJsonArray{}}});
     }
 
@@ -1610,6 +1637,968 @@ private slots:
 
         QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
         QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void newColumnButtonOpensColumnEditorAndRespectsLimit() {
+        Connected app;
+        QVERIFY(app.start());
+        Window w(app);
+        QVERIFY(w.isShown());
+
+        auto *newColBtn = item(w.window->contentItem(), "newColumnButton");
+        auto *newTaskBtn = item(w.window->contentItem(), "newTaskButton");
+        QVERIFY(newColBtn && newTaskBtn);
+        QVERIFY(newColBtn->isVisible());
+        QVERIFY(newColBtn->property("enabled").toBool());
+        QVERIFY(newTaskBtn->isVisible());
+
+        const QRectF colRect = newColBtn->mapRectToItem(w.window->contentItem(),
+                                                        QRectF(0, 0, newColBtn->width(), newColBtn->height()));
+        const QRectF taskRect = newTaskBtn->mapRectToItem(w.window->contentItem(),
+                                                          QRectF(0, 0, newTaskBtn->width(), newTaskBtn->height()));
+        QVERIFY2(qAbs(colRect.center().y() - taskRect.center().y()) < 5.0,
+                 qPrintable(QString("Buttons not on same row: %1 vs %2").arg(colRect.center().y()).arg(taskRect.center().y())));
+        QVERIFY2(colRect.right() <= taskRect.left() + 1.0,
+                 qPrintable(QString("newColumnButton right %1 > newTaskButton left %2").arg(colRect.right()).arg(taskRect.left())));
+
+        QVERIFY(w.click("newColumnButton"));
+        QTRY_VERIFY(w.isOpen("columnEditor"));
+
+        QObject *editor = w.find("columnEditor");
+        QVERIFY(editor);
+        auto *editorContent = editor->property("contentItem").value<QQuickItem *>();
+        QVERIFY(editorContent);
+
+        std::function<QQuickItem *(QQuickItem *, const std::function<bool(QQuickItem *)> &)> findIn =
+            [&](QQuickItem *root, const std::function<bool(QQuickItem *)> &pred) -> QQuickItem * {
+            if (!root)
+                return nullptr;
+            if (pred(root))
+                return root;
+            for (QQuickItem *child : root->childItems()) {
+                if (QQuickItem *hit = findIn(child, pred))
+                    return hit;
+            }
+            return nullptr;
+        };
+
+        QQuickItem *nameField = findIn(editorContent, [](QQuickItem *it) {
+            return it->property("placeholderText").toString() == "Column name";
+        });
+        QQuickItem *saveBtn = findIn(editorContent, [](QQuickItem *it) {
+            return it->property("text").toString() == "Save";
+        });
+        QVERIFY(nameField && saveBtn);
+
+        QVERIFY(nameField->setProperty("text", "Review"));
+        QTRY_VERIFY(saveBtn->property("enabled").toBool());
+        QVERIFY(QMetaObject::invokeMethod(saveBtn, "clicked"));
+
+        QTRY_COMPARE(app.service.receivedOps.size(), 1);
+        const QJsonObject op = app.service.receivedOps.last();
+        QCOMPARE(op.value("type").toString(), QString("column.create"));
+        QCOMPARE(op.value("name").toString(), QString("Review"));
+        QTRY_COMPARE(app.backend.columns().size(), 4);
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("col-4"));
+
+        // Offline disables the button.
+        QVERIFY(app.goOffline());
+        QVERIFY(!newColBtn->property("enabled").toBool());
+
+        // Reconnect and check 11 vs 12 column limit.
+        app.backend.reconnect();
+        QTRY_VERIFY(app.backend.connected());
+        QVERIFY(newColBtn->property("enabled").toBool());
+
+        auto makeColumns = [](int count) {
+            QJsonArray cols;
+            for (int i = 0; i < count; ++i) {
+                cols.append(QJsonObject{
+                    {"id", QString("c-%1").arg(i + 1)},
+                    {"formerIds", QJsonArray{}},
+                    {"name", QString("Col %1").arg(i + 1)},
+                    {"tone", "muted"},
+                    {"done", i == count - 1},
+                    {"wipLimit", QJsonValue::Null},
+                });
+            }
+            return cols;
+        };
+
+        app.service.board.insert("revision", app.service.board.value("revision").toInt() + 1);
+        app.service.board.insert("columns", makeColumns(11));
+        app.service.pushBoard();
+        QTRY_COMPARE(app.backend.columns().size(), 11);
+        QVERIFY(newColBtn->property("enabled").toBool());
+
+        app.service.board.insert("revision", app.service.board.value("revision").toInt() + 1);
+        app.service.board.insert("columns", makeColumns(12));
+        app.service.pushBoard();
+        QTRY_COMPARE(app.backend.columns().size(), 12);
+        QVERIFY(!newColBtn->property("enabled").toBool());
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void tiledViewScrollingLayoutAndDoubleColumnTasks() {
+        Connected app;
+        QJsonArray cols = app.service.board.value("columns").toArray();
+        cols.append(QJsonObject{
+            {"id", "review"},
+            {"formerIds", QJsonArray{}},
+            {"name", "Review"},
+            {"tone", "blue"},
+            {"done", false},
+            {"wipLimit", QJsonValue::Null},
+        });
+        app.service.board.insert("columns", cols);
+        QVERIFY(app.start());
+
+        Window w(app);
+        QVERIFY(w.isShown());
+
+        QQuickItem *tiledView = item(w.window->contentItem(), "tiledView");
+        QQuickItem *strip = item(w.window->contentItem(), "tiledStrip");
+        QVERIFY(tiledView && strip);
+        QTRY_VERIFY(strip->width() > 0.0);
+
+        const qreal vw = strip->width();
+        const qreal expectedWidth = qRound(0.5 * (vw + 12.0) - 12.0);
+
+        QQuickItem *col0 = item(w.window->contentItem(), "boardColumn_todo");
+        QQuickItem *col1 = item(w.window->contentItem(), "boardColumn_in-progress");
+        QQuickItem *col3 = item(w.window->contentItem(), "boardColumn_review");
+        QVERIFY(col0 && col1 && col3);
+
+        QTRY_VERIFY(qAbs(col0->width() - expectedWidth) <= 0.5);
+        QTRY_VERIFY(qAbs(col1->width() - expectedWidth) <= 0.5);
+        QVERIFY(tiledView->property("totalContentWidth").toReal() > vw);
+
+        QTRY_COMPARE(col0->property("taskColumns").toInt(), 2);
+        QVERIFY(col0->isVisible());
+        QVERIFY(col0->property("modelActive").toBool());
+        QVERIFY(col1->isVisible());
+        QVERIFY(col1->property("modelActive").toBool());
+        QVERIFY(!col3->isVisible());
+        QVERIFY(!col3->property("modelActive").toBool());
+
+        // Shrink column 0 below 448px inner width -> taskColumns drops to 1.
+        QMetaObject::invokeMethod(w.window, "setTiledFraction",
+                                  Q_ARG(QVariant, QString("todo")), Q_ARG(QVariant, 0.25));
+        QTRY_COMPARE(col0->property("taskColumns").toInt(), 1);
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void tiledViewKeyboardNavigationAndResizing() {
+        Connected app;
+        QJsonArray cols = app.service.board.value("columns").toArray();
+        cols.append(QJsonObject{
+            {"id", "review"},
+            {"formerIds", QJsonArray{}},
+            {"name", "Review"},
+            {"tone", "blue"},
+            {"done", false},
+            {"wipLimit", QJsonValue::Null},
+        });
+        app.service.board.insert("columns", cols);
+        QVERIFY(app.start());
+
+        Window w(app);
+        QVERIFY(w.isShown());
+        w.window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(w.window));
+
+        QQuickItem *tiledView = item(w.window->contentItem(), "tiledView");
+        QQuickItem *strip = item(w.window->contentItem(), "tiledStrip");
+        QVERIFY(tiledView && strip);
+        QTRY_VERIFY(strip->width() > 0.0);
+        QTRY_COMPARE(tiledView->property("effectiveFocusedId").toString(), QString("todo"));
+
+        const auto fractionOf = [&](const QString &colId) {
+            QVariant out;
+            QMetaObject::invokeMethod(w.window, "tiledFractionFor", Q_RETURN_ARG(QVariant, out),
+                                      Q_ARG(QVariant, colId));
+            return out.toDouble();
+        };
+
+        const Qt::KeyboardModifiers mods = Qt::ControlModifier | Qt::ShiftModifier;
+        QTest::keyClick(w.window, Qt::Key_Right, mods);
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("in-progress"));
+
+        QTest::keyClick(w.window, Qt::Key_Right, mods);
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("done"));
+        QTRY_VERIFY(strip->property("contentX").toReal() > 0.0);
+
+        QTest::keyClick(w.window, Qt::Key_Left, mods);
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("in-progress"));
+
+        // Grow with both Ctrl+Shift++ and Ctrl+Shift+= (0.5 -> 2/3 -> 0.75).
+        QVERIFY(qAbs(fractionOf("in-progress") - 0.5) < 0.01);
+        QTest::keyClick(w.window, Qt::Key_Plus, mods);
+        QTRY_VERIFY(qAbs(fractionOf("in-progress") - (2.0 / 3.0)) < 0.01);
+        QTest::keyClick(w.window, Qt::Key_Equal, mods);
+        QTRY_VERIFY(qAbs(fractionOf("in-progress") - 0.75) < 0.01);
+
+        // Shrink with both Ctrl+Shift+- and Ctrl+Shift+_ (0.75 -> 2/3 -> 0.5).
+        QTest::keyClick(w.window, Qt::Key_Minus, mods);
+        QTRY_VERIFY(qAbs(fractionOf("in-progress") - (2.0 / 3.0)) < 0.01);
+        QTest::keyClick(w.window, Qt::Key_Underscore, mods);
+        QTRY_VERIFY(qAbs(fractionOf("in-progress") - 0.5) < 0.01);
+
+        // Focus searchField -> navigation shortcut must not move focusedColumnId while typing.
+        QQuickItem *searchField = item(w.window->contentItem(), "searchField");
+        QVERIFY(searchField);
+        searchField->forceActiveFocus();
+        QTRY_VERIFY(w.window->property("textInputFocused").toBool());
+        QTest::keyClick(w.window, Qt::Key_Right, mods);
+        QTest::qWait(50);
+        QCOMPARE(w.window->property("focusedColumnId").toString(), QString("in-progress"));
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void taskRowModelUpdatesSurgicallyWithoutResets() {
+        QJsonObject board = sampleBoard(1);
+        QJsonArray tasks = board.value("tasks").toArray();
+        auto makeTask = [&](const QString &id, const QString &title, const QString &colId) {
+            QJsonObject t = tasks.at(0).toObject();
+            t.insert("id", id);
+            t.insert("title", title);
+            t.insert("columnId", colId);
+            return t;
+        };
+        tasks.append(makeTask("T-2", "Second todo", "todo"));
+        tasks.append(makeTask("T-3", "Third todo", "todo"));
+        tasks.append(makeTask("T-4", "Active task", "in-progress"));
+        board.insert("tasks", tasks);
+
+        Backend backend;
+        backend.loadBoardObject(board);
+
+        TaskRowModel modelTodo;
+        modelTodo.setBackend(&backend);
+        modelTodo.setColumnId("todo");
+
+        TaskRowModel modelInProg;
+        modelInProg.setBackend(&backend);
+        modelInProg.setColumnId("in-progress");
+
+        QCOMPARE(modelTodo.rowCount(), 3);
+        QCOMPARE(modelTodo.taskCount(), 3);
+        QCOMPARE(modelInProg.rowCount(), 1);
+
+        QSignalSpy resetSpy(&modelTodo, &QAbstractItemModel::modelReset);
+        QSignalSpy dataSpy(&modelTodo, &QAbstractItemModel::dataChanged);
+        QSignalSpy insertSpy(&modelTodo, &QAbstractItemModel::rowsInserted);
+        QSignalSpy removeSpy(&modelTodo, &QAbstractItemModel::rowsRemoved);
+        QSignalSpy countSpy(&modelTodo, &TaskRowModel::taskCountChanged);
+        QSignalSpy prioSpy(&backend, &Backend::prioritiesChanged);
+
+        auto clearSpies = [&] {
+            resetSpy.clear();
+            dataSpy.clear();
+            insertSpy.clear();
+            removeSpy.clear();
+            countSpy.clear();
+            prioSpy.clear();
+        };
+
+        auto editTask = [&](const QString &id, const QString &title) {
+            QJsonArray list = board.value("tasks").toArray();
+            for (int i = 0; i < list.size(); ++i) {
+                QJsonObject t = list.at(i).toObject();
+                if (t.value("id").toString() == id) {
+                    t.insert("title", title);
+                    list[i] = t;
+                }
+            }
+            board.insert("revision", board.value("revision").toInt() + 1);
+            board.insert("tasks", list);
+        };
+
+        // a) Editing a task in "in-progress" emits 0 signals on modelTodo and 0 prioritiesChanged.
+        editTask("T-4", "Active task updated");
+        backend.loadBoardObject(board);
+        QCOMPARE(resetSpy.count(), 0);
+        QCOMPARE(dataSpy.count(), 0);
+        QCOMPARE(insertSpy.count(), 0);
+        QCOMPARE(removeSpy.count(), 0);
+        QCOMPARE(countSpy.count(), 0);
+        QCOMPARE(prioSpy.count(), 0);
+        QCOMPARE(modelInProg.data(modelInProg.index(0, 0), TaskRowModel::LeftTaskRole).toMap().value("title").toString(),
+                 QString("Active task updated"));
+
+        // b) Editing a task in "todo" emits dataChanged on the affected row and 0 modelReset.
+        clearSpies();
+        editTask("T-2", "Second todo edited");
+        backend.loadBoardObject(board);
+        QCOMPARE(resetSpy.count(), 0);
+        QCOMPARE(insertSpy.count(), 0);
+        QCOMPARE(removeSpy.count(), 0);
+        QCOMPARE(countSpy.count(), 0);
+        QCOMPARE(dataSpy.count(), 1);
+        QCOMPARE(dataSpy.at(0).at(0).toModelIndex().row(), 1);
+        QCOMPARE(dataSpy.at(0).at(1).toModelIndex().row(), 1);
+
+        // c) Inserting a task into "todo" emits rowsInserted and 0 modelReset.
+        clearSpies();
+        {
+            QJsonArray list = board.value("tasks").toArray();
+            list.append(makeTask("T-5", "Fourth todo", "todo"));
+            board.insert("revision", board.value("revision").toInt() + 1);
+            board.insert("tasks", list);
+        }
+        backend.loadBoardObject(board);
+        QCOMPARE(resetSpy.count(), 0);
+        QCOMPARE(insertSpy.count(), 1);
+        QCOMPARE(removeSpy.count(), 0);
+        QCOMPARE(countSpy.count(), 1);
+        QCOMPARE(modelTodo.rowCount(), 4);
+        QCOMPARE(modelTodo.taskCount(), 4);
+
+        // d) Removing a task from "todo" emits rowsRemoved and 0 modelReset.
+        clearSpies();
+        {
+            QJsonArray list = board.value("tasks").toArray();
+            QJsonArray kept;
+            for (const QJsonValue &v : list) {
+                if (v.toObject().value("id").toString() != "T-5")
+                    kept.append(v);
+            }
+            board.insert("revision", board.value("revision").toInt() + 1);
+            board.insert("tasks", kept);
+        }
+        backend.loadBoardObject(board);
+        QCOMPARE(resetSpy.count(), 0);
+        QCOMPARE(removeSpy.count(), 1);
+        QCOMPARE(insertSpy.count(), 0);
+        QCOMPARE(countSpy.count(), 1);
+        QCOMPARE(modelTodo.rowCount(), 3);
+        QCOMPARE(modelTodo.taskCount(), 3);
+
+        // e) Toggling columnsPerRow 1 -> 2 -> 1 pairs rows cleanly with 0 modelReset.
+        clearSpies();
+        modelTodo.setColumnsPerRow(2);
+        QCOMPARE(resetSpy.count(), 0);
+        QCOMPARE(modelTodo.rowCount(), 2);
+        QCOMPARE(modelTodo.taskCount(), 3);
+        QCOMPARE(modelTodo.data(modelTodo.index(0, 0), TaskRowModel::HasRightTaskRole).toBool(), true);
+        QCOMPARE(modelTodo.data(modelTodo.index(0, 0), TaskRowModel::LeftIndexRole).toInt(), 0);
+        QCOMPARE(modelTodo.data(modelTodo.index(0, 0), TaskRowModel::RightIndexRole).toInt(), 1);
+        QCOMPARE(modelTodo.data(modelTodo.index(0, 0), TaskRowModel::LeftTaskRole).toMap().value("id").toString(),
+                 QString("T-1"));
+        QCOMPARE(modelTodo.data(modelTodo.index(0, 0), TaskRowModel::RightTaskRole).toMap().value("id").toString(),
+                 QString("T-2"));
+        QCOMPARE(modelTodo.data(modelTodo.index(1, 0), TaskRowModel::HasRightTaskRole).toBool(), false);
+        QCOMPARE(modelTodo.data(modelTodo.index(1, 0), TaskRowModel::LeftIndexRole).toInt(), 2);
+        QCOMPARE(modelTodo.data(modelTodo.index(1, 0), TaskRowModel::RightIndexRole).toInt(), -1);
+        QCOMPARE(modelTodo.data(modelTodo.index(1, 0), TaskRowModel::LeftTaskRole).toMap().value("id").toString(),
+                 QString("T-3"));
+        QVERIFY(modelTodo.data(modelTodo.index(1, 0), TaskRowModel::RightTaskRole).toMap().isEmpty());
+
+        modelTodo.setColumnsPerRow(1);
+        QCOMPARE(resetSpy.count(), 0);
+        QCOMPARE(modelTodo.rowCount(), 3);
+        QCOMPARE(modelTodo.taskCount(), 3);
+
+        // f) Inactive model emits 0 signals while backend changes, then flushes on setActive(true).
+        clearSpies();
+        modelTodo.setActive(false);
+        {
+            QJsonArray list = board.value("tasks").toArray();
+            list.append(makeTask("T-6", "Queued while inactive", "todo"));
+            board.insert("revision", board.value("revision").toInt() + 1);
+            board.insert("tasks", list);
+        }
+        backend.loadBoardObject(board);
+        QCOMPARE(resetSpy.count(), 0);
+        QCOMPARE(dataSpy.count(), 0);
+        QCOMPARE(insertSpy.count(), 0);
+        QCOMPARE(removeSpy.count(), 0);
+        QCOMPARE(countSpy.count(), 0);
+        QCOMPARE(modelTodo.rowCount(), 3);
+
+        modelTodo.setActive(true);
+        QCOMPARE(resetSpy.count(), 0);
+        QCOMPARE(insertSpy.count(), 1);
+        QCOMPARE(countSpy.count(), 1);
+        QCOMPARE(modelTodo.rowCount(), 4);
+        QCOMPARE(modelTodo.taskCount(), 4);
+
+        // g) Changing priorities emits prioritiesChanged exactly once.
+        clearSpies();
+        {
+            QJsonArray prios = board.value("priorities").toArray();
+            prios.append(QJsonObject{
+                {"id", "urgent"},
+                {"formerIds", QJsonArray{}},
+                {"name", "Urgent"},
+                {"tone", "danger"},
+            });
+            board.insert("revision", board.value("revision").toInt() + 1);
+            board.insert("priorities", prios);
+        }
+        backend.loadBoardObject(board);
+        QCOMPARE(prioSpy.count(), 1);
+    }
+
+    void toolbarCollapsesToOverflowMenuAtMinimumWidth() {
+        Connected app;
+        QVERIFY(app.start());
+        Window w(app);
+        QVERIFY(w.isShown());
+
+        QQuickItem *topToolbar = item(w.window->contentItem(), "topToolbar");
+        QQuickItem *toolbarRow = item(w.window->contentItem(), "toolbarRow");
+        QQuickItem *overflowBtn = item(w.window->contentItem(), "toolbarOverflowButton");
+        QQuickItem *notesBtn = item(w.window->contentItem(), "notesButton");
+        QVERIFY(topToolbar && toolbarRow && overflowBtn && notesBtn);
+
+        QTRY_VERIFY(!overflowBtn->isVisible());
+        QVERIFY(notesBtn->isVisible());
+
+        // Set 2 active filters (project + priority) and shrink window to minimum width.
+        w.window->setProperty("filterProjectId", "proj-1");
+        w.window->setProperty("filterPriorities", QStringList{"high"});
+        w.window->resize(760, 520);
+
+        QTRY_VERIFY(overflowBtn->isVisible() && !notesBtn->isVisible()
+                    && qAbs(topToolbar->width() - 760.0) < 1.0);
+
+        // Verify all visible toolbar items fit within topToolbar and never overlap horizontally.
+        QList<QPair<QString, QRectF>> rects;
+        for (QQuickItem *child : toolbarRow->childItems()) {
+            if (!child->isVisible() || child->height() <= 0.0)
+                continue;
+            if (QString::fromLatin1(child->metaObject()->className()) == "QQuickItem")
+                continue;
+            const QRectF r = child->mapRectToItem(topToolbar, QRectF(0, 0, child->width(), child->height()));
+            const QString label = child->objectName().isEmpty()
+                ? QString::fromLatin1(child->metaObject()->className())
+                : child->objectName();
+            QVERIFY2(r.width() > 0.0, qPrintable(label + " has non-positive width"));
+            QVERIFY2(r.left() >= -0.5 && r.right() <= topToolbar->width() + 0.5,
+                     qPrintable(QString("%1 horizontal [%2, %3] overflows toolbar width %4")
+                                    .arg(label)
+                                    .arg(r.left())
+                                    .arg(r.right())
+                                    .arg(topToolbar->width())));
+            rects.append({label, r});
+        }
+        QVERIFY(rects.size() >= 4);
+        std::sort(rects.begin(), rects.end(), [](const auto &a, const auto &b) {
+            return a.second.left() < b.second.left();
+        });
+        for (int i = 1; i < rects.size(); ++i) {
+            const auto &prev = rects.at(i - 1);
+            const auto &curr = rects.at(i);
+            QVERIFY2(prev.second.right() <= curr.second.left() + 0.5,
+                     qPrintable(QString("%1 right %2 overlaps %3 left %4")
+                                    .arg(prev.first)
+                                    .arg(prev.second.right())
+                                    .arg(curr.first)
+                                    .arg(curr.second.left())));
+        }
+
+        // Hidden filter count and Menu▾ label should be shown.
+        const QString overflowText = overflowBtn->property("text").toString();
+        QVERIFY2(overflowText.contains("Menu") && overflowText.contains(QStringLiteral("▾"))
+                     && overflowText.contains("(2)"),
+                 qPrintable(QString("Expected 'Menu', '▾', and '(2)' in overflow text, got '%1'")
+                                .arg(overflowText)));
+
+        // Open overflow menu -> Priorities.
+        QVERIFY(QMetaObject::invokeMethod(overflowBtn, "clicked"));
+        QTRY_VERIFY(w.isOpen("toolbarOverflowMenu"));
+        QObject *overflowPriorities = w.find("overflowPrioritiesItem");
+        QVERIFY(overflowPriorities);
+        QVERIFY(QMetaObject::invokeMethod(overflowPriorities, "triggered"));
+        QTRY_VERIFY(w.isOpen("priorityEditor"));
+        QVERIFY(QMetaObject::invokeMethod(w.find("priorityEditor"), "close"));
+        QTRY_VERIFY(!w.find("priorityEditor")->property("visible").toBool());
+
+        // Open overflow menu -> Notes.
+        QVERIFY(QMetaObject::invokeMethod(overflowBtn, "clicked"));
+        QTRY_VERIFY(w.isOpen("toolbarOverflowMenu"));
+        QObject *overflowNotes = w.find("overflowNotesItem");
+        QVERIFY(overflowNotes);
+        QVERIFY(QMetaObject::invokeMethod(overflowNotes, "triggered"));
+        QTRY_VERIFY(w.isOpen("notesDialog"));
+        QVERIFY(QMetaObject::invokeMethod(w.find("notesDialog"), "close"));
+        QTRY_VERIFY(!w.find("notesDialog")->property("visible").toBool());
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void columnCreationFocusesExactCreatedColumnAndIgnoresRejectedOrExternalColumns() {
+        Connected app;
+        QVERIFY(app.start());
+        Window w(app);
+        QVERIFY(w.isShown());
+
+        // 1. User creates "Review" -> authoritative columnId "col-4" gets focus.
+        QVERIFY(w.click("newColumnButton"));
+        QTRY_VERIFY(w.isOpen("columnEditor"));
+        QObject *editor = w.find("columnEditor");
+        QVERIFY(editor);
+        auto *editorContent = editor->property("contentItem").value<QQuickItem *>();
+        QVERIFY(editorContent);
+
+        std::function<QQuickItem *(QQuickItem *, const std::function<bool(QQuickItem *)> &)> findIn =
+            [&](QQuickItem *root, const std::function<bool(QQuickItem *)> &pred) -> QQuickItem * {
+            if (!root)
+                return nullptr;
+            if (pred(root))
+                return root;
+            for (QQuickItem *child : root->childItems()) {
+                if (QQuickItem *hit = findIn(child, pred))
+                    return hit;
+            }
+            return nullptr;
+        };
+
+        QQuickItem *nameField = findIn(editorContent, [](QQuickItem *it) {
+            return it->property("placeholderText").toString() == "Column name";
+        });
+        QQuickItem *saveBtn = findIn(editorContent, [](QQuickItem *it) {
+            return it->property("text").toString() == "Save";
+        });
+        QVERIFY(nameField && saveBtn);
+
+        QVERIFY(nameField->setProperty("text", "Review"));
+        QTRY_VERIFY(saveBtn->property("enabled").toBool());
+        QVERIFY(QMetaObject::invokeMethod(saveBtn, "clicked"));
+
+        QTRY_COMPARE(app.backend.columns().size(), 4);
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("col-4"));
+        QCOMPARE(w.window->property("pendingFocusColumnId").toString(), QString(""));
+
+        // 2. Rejected create leaves focusedColumnId and pendingFocusColumnId untouched.
+        const int opsBeforeReject = app.service.receivedOps.size();
+        app.service.refuseNextMessage = "Too many columns";
+        app.backend.createColumn("Blocked", "muted", false, 0);
+        QTRY_COMPARE(app.service.receivedOps.size(), opsBeforeReject + 1);
+        QTRY_COMPARE(app.backend.toastMessage(), QString("Too many columns"));
+        QCOMPARE(w.window->property("focusedColumnId").toString(), QString("col-4"));
+        QCOMPARE(w.window->property("pendingFocusColumnId").toString(), QString(""));
+
+        // 3. Unrelated external column does not hijack focus.
+        auto appendColumn = [&](const QString &id, const QString &name) {
+            QJsonArray cols = app.service.board.value("columns").toArray();
+            cols.append(QJsonObject{
+                {"id", id},
+                {"formerIds", QJsonArray{}},
+                {"name", name},
+                {"tone", "teal"},
+                {"done", false},
+                {"wipLimit", QJsonValue::Null},
+            });
+            app.service.board.insert("revision", app.service.board.value("revision").toInt() + 1);
+            app.service.board.insert("columns", cols);
+            app.service.pushBoard();
+        };
+        appendColumn("col-agent", "Agent Col");
+        QTRY_COMPARE(app.backend.columns().size(), 5);
+        QCOMPARE(w.window->property("focusedColumnId").toString(), QString("col-4"));
+
+        // 4. Held create: external column arrives before reply -> only the returned columnId gets focus.
+        app.service.holdApplies = true;
+        app.backend.createColumn("UserCol", "blue", false, 0);
+        QTRY_COMPARE(app.service.receivedOps.last().value("name").toString(), QString("UserCol"));
+
+        appendColumn("col-ext", "External Col");
+        QTRY_COMPARE(app.backend.columns().size(), 6);
+        QCOMPARE(w.window->property("focusedColumnId").toString(), QString("col-4"));
+
+        app.service.release();
+        QTRY_COMPARE(app.backend.columns().size(), 7);
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("col-7"));
+        QCOMPARE(w.window->property("pendingFocusColumnId").toString(), QString(""));
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void boardViewVirtualizesOffscreenColumns() {
+        Connected app;
+        QJsonArray cols = app.service.board.value("columns").toArray();
+        for (int i = 4; i <= 6; ++i) {
+            cols.append(QJsonObject{
+                {"id", QString("col-%1").arg(i)},
+                {"formerIds", QJsonArray{}},
+                {"name", QString("Col %1").arg(i)},
+                {"tone", "muted"},
+                {"done", false},
+                {"wipLimit", QJsonValue::Null},
+            });
+        }
+        app.service.board.insert("columns", cols);
+
+        auto appendTask = [&](const QString &id, const QString &title, const QString &colId) {
+            QJsonArray tasks = app.service.board.value("tasks").toArray();
+            QJsonObject t = tasks.at(0).toObject();
+            t.insert("id", id);
+            t.insert("title", title);
+            t.insert("columnId", colId);
+            tasks.append(t);
+            app.service.board.insert("tasks", tasks);
+        };
+        appendTask("T-col6-1", "Initial col-6 task", "col-6");
+
+        QVERIFY(app.start());
+        Window w(app);
+        QVERIFY(w.isShown());
+        w.window->setProperty("viewMode", 1);
+
+        QQuickItem *strip = nullptr;
+        QQuickItem *col0 = nullptr;
+        QTRY_VERIFY((strip = item(w.window->contentItem(), "boardStrip")) != nullptr && strip->width() > 0.0);
+        QTRY_VERIFY((col0 = item(w.window->contentItem(), "boardColumn_todo")) != nullptr);
+
+        QQuickItem *col1 = item(w.window->contentItem(), "boardColumn_in-progress");
+        QQuickItem *col2 = item(w.window->contentItem(), "boardColumn_done");
+        QQuickItem *col5 = item(w.window->contentItem(), "boardColumn_col-6");
+        QVERIFY(col1 && col2 && col5);
+
+        QTRY_VERIFY(col0->isVisible() && col0->property("modelActive").toBool());
+        QVERIFY(col1->isVisible() && col1->property("modelActive").toBool());
+        QVERIFY(col2->isVisible() && col2->property("modelActive").toBool());
+        QVERIFY(!col5->isVisible() && !col5->property("modelActive").toBool());
+
+        // Push a new task into col-6 while offscreen -> col-6 stays culled and inactive.
+        const int revBefore = app.backend.revision();
+        appendTask("T-col6-2", "Queued offscreen task", "col-6");
+        app.service.board.insert("revision", revBefore + 1);
+        app.service.pushBoard();
+        QTRY_COMPARE(app.backend.revision(), revBefore + 1);
+        QVERIFY(!col5->isVisible() && !col5->property("modelActive").toBool());
+
+        // Scroll to the right -> col-6 becomes visible, activates, and reflects both tasks.
+        const qreal maxScrollX = strip->property("contentWidth").toReal() - strip->width();
+        QVERIFY(maxScrollX > 0.0);
+        strip->setProperty("contentX", maxScrollX);
+        QTRY_VERIFY(col5->isVisible() && col5->property("modelActive").toBool());
+        QTRY_COMPARE(col5->property("taskCount").toInt(), 2);
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void tiledViewArrowKeyTaskNavigationAndEnterOpensDetail() {
+        Connected app;
+        QJsonArray tasks = app.service.board.value("tasks").toArray();
+        auto makeTask = [&](const QString &id, const QString &title) {
+            QJsonObject t = tasks.at(0).toObject();
+            t.insert("id", id);
+            t.insert("title", title);
+            t.insert("columnId", "todo");
+            return t;
+        };
+        tasks.append(makeTask("T-2", "Second task"));
+        tasks.append(makeTask("T-3", "Third task"));
+        tasks.append(makeTask("T-4", "Fourth task"));
+        app.service.board.insert("tasks", tasks);
+        QVERIFY(app.start());
+
+        Window w(app);
+        QVERIFY(w.isShown());
+        w.window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(w.window));
+
+        QQuickItem *strip = item(w.window->contentItem(), "tiledStrip");
+        QQuickItem *col0 = item(w.window->contentItem(), "boardColumn_todo");
+        QVERIFY(strip && col0);
+        QTRY_VERIFY(strip->width() > 0.0);
+        QTRY_COMPARE(col0->property("taskColumns").toInt(), 2);
+
+        // 2-column grid navigation: row 0 = [T-1, T-2], row 1 = [T-3, T-4].
+        QTest::keyClick(w.window, Qt::Key_Down);
+        QTRY_COMPARE(w.window->property("focusedTaskId").toString(), QString("T-1"));
+        QTest::keyClick(w.window, Qt::Key_Right);
+        QTRY_COMPARE(w.window->property("focusedTaskId").toString(), QString("T-2"));
+        QTest::keyClick(w.window, Qt::Key_Down);
+        QTRY_COMPARE(w.window->property("focusedTaskId").toString(), QString("T-4"));
+        QTest::keyClick(w.window, Qt::Key_Left);
+        QTRY_COMPARE(w.window->property("focusedTaskId").toString(), QString("T-3"));
+        QTest::keyClick(w.window, Qt::Key_Up);
+        QTRY_COMPARE(w.window->property("focusedTaskId").toString(), QString("T-1"));
+
+        // Enter opens task detail, Escape closes it (keeping focusedTaskId on T-1).
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QTRY_COMPARE(w.window->property("openTaskId").toString(), QString("T-1"));
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QTRY_COMPARE(w.window->property("openTaskId").toString(), QString(""));
+        QCOMPARE(w.window->property("focusedTaskId").toString(), QString("T-1"));
+
+        // Shrink column 0 to 0.25 -> 1-column linear navigation.
+        QMetaObject::invokeMethod(w.window, "setTiledFraction",
+                                  Q_ARG(QVariant, QString("todo")), Q_ARG(QVariant, 0.25));
+        QTRY_COMPARE(col0->property("taskColumns").toInt(), 1);
+        QTest::keyClick(w.window, Qt::Key_Down);
+        QTRY_COMPARE(w.window->property("focusedTaskId").toString(), QString("T-2"));
+        QTest::keyClick(w.window, Qt::Key_Down);
+        QTRY_COMPARE(w.window->property("focusedTaskId").toString(), QString("T-3"));
+        QTest::keyClick(w.window, Qt::Key_Up);
+        QTRY_COMPARE(w.window->property("focusedTaskId").toString(), QString("T-2"));
+
+        // Switching focused column clears focusedTaskId.
+        const Qt::KeyboardModifiers mods = Qt::ControlModifier | Qt::ShiftModifier;
+        QTest::keyClick(w.window, Qt::Key_Right, mods);
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("in-progress"));
+        QTRY_COMPARE(w.window->property("focusedTaskId").toString(), QString(""));
+
+        // Return to todo and open card menu -> overlay focus disables task arrow/enter shortcuts.
+        QTest::keyClick(w.window, Qt::Key_Left, mods);
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("todo"));
+        QQuickItem *card = nullptr;
+        QTRY_VERIFY((card = item(w.window->contentItem(), "taskCard_T-1")) != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(card, "openMenu"));
+        QTRY_VERIFY(card->property("menuOpen").toBool());
+        QTRY_VERIFY(w.window->property("overlayItemFocused").toBool());
+        QVERIFY(!w.window->property("taskShortcutsEnabled").toBool());
+
+        QTest::keyClick(w.window, Qt::Key_Down);
+        QTest::qWait(50);
+        QCOMPARE(w.window->property("focusedTaskId").toString(), QString(""));
+        QCOMPARE(w.window->property("openTaskId").toString(), QString(""));
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QTRY_VERIFY(!card->property("menuOpen").toBool());
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void tiledViewCtrlShiftWheelScrollsColumns() {
+        Connected app;
+        QJsonArray cols = app.service.board.value("columns").toArray();
+        cols.append(QJsonObject{
+            {"id", "review"},
+            {"formerIds", QJsonArray{}},
+            {"name", "Review"},
+            {"tone", "blue"},
+            {"done", false},
+            {"wipLimit", QJsonValue::Null},
+        });
+        app.service.board.insert("columns", cols);
+        QVERIFY(app.start());
+
+        Window w(app);
+        QVERIFY(w.isShown());
+        w.window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(w.window));
+
+        QQuickItem *strip = item(w.window->contentItem(), "tiledStrip");
+        QQuickItem *col0 = item(w.window->contentItem(), "boardColumn_todo");
+        QVERIFY(strip && col0);
+        QTRY_VERIFY(strip->width() > 0.0 && col0->width() > 0.0);
+        QCOMPARE(strip->property("contentX").toReal(), 0.0);
+
+        const QPointF scenePos = col0->mapToScene(QPointF(col0->width() / 2.0, col0->height() / 2.0));
+        const QPointF globalPos = w.window->mapToGlobal(scenePos);
+        auto sendWheel = [&](QPoint angleDelta, Qt::KeyboardModifiers mods) {
+            QWheelEvent ev(scenePos, globalPos, QPoint(), angleDelta, Qt::NoButton, mods,
+                           Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(w.window, &ev);
+        };
+
+        // Unmodified wheel must not shift focus or scroll horizontally.
+        QQuickItem *tiledView = item(w.window->contentItem(), "tiledView");
+        QVERIFY(tiledView);
+        QCOMPARE(tiledView->property("effectiveFocusedId").toString(), QString("todo"));
+        sendWheel(QPoint(0, -120), Qt::NoModifier);
+        QTest::qWait(50);
+        QCOMPARE(tiledView->property("effectiveFocusedId").toString(), QString("todo"));
+        QCOMPARE(strip->property("contentX").toReal(), 0.0);
+
+        // Ctrl+Shift + vertical wheel down focuses next column ("in-progress").
+        const Qt::KeyboardModifiers mods = Qt::ControlModifier | Qt::ShiftModifier;
+        sendWheel(QPoint(0, -120), mods);
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("in-progress"));
+
+        // Axis-swapped horizontal wheel (Shift on Wayland/X11) focuses "done" and scrolls right.
+        sendWheel(QPoint(-120, 0), mods);
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("done"));
+        QTRY_VERIFY(strip->property("contentX").toReal() > 0.0);
+
+        // Two half-notches accumulate to focus "review".
+        sendWheel(QPoint(-60, 0), mods);
+        QTest::qWait(20);
+        QCOMPARE(w.window->property("focusedColumnId").toString(), QString("done"));
+        sendWheel(QPoint(-60, 0), mods);
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("review"));
+
+        // Opposite vertical wheel scrolls back left to "done".
+        sendWheel(QPoint(0, 120), mods);
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("done"));
+
+        // Opposite axis-swapped horizontal wheel scrolls back left to "in-progress".
+        sendWheel(QPoint(120, 0), mods);
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("in-progress"));
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void taskPauseButtonDimsCardAndExcludesFromOpenCount() {
+        Connected app;
+        QVERIFY(app.start());
+        Window w(app);
+        QVERIFY(w.isShown());
+
+        QQuickItem *card = item(w.window->contentItem(), "taskCard_T-1");
+        QQuickItem *pauseBtn = item(w.window->contentItem(), "pauseTask_T-1");
+        QVERIFY(card && pauseBtn);
+        QVERIFY(pauseBtn->isVisible());
+        QVERIFY(!card->property("isPaused").toBool());
+        QCOMPARE(card->opacity(), 1.0);
+        QCOMPARE(app.backend.openCount(), 1);
+
+        QVERIFY(QMetaObject::invokeMethod(pauseBtn, "clicked"));
+        QTRY_COMPARE(app.service.receivedOps.size(), 1);
+        QCOMPARE(app.service.receivedOps.last().value("type").toString(), QString("task.pause"));
+        QTRY_COMPARE(app.backend.openCount(), 0);
+        QTRY_VERIFY(card->property("isPaused").toBool());
+        QTRY_VERIFY(card->opacity() < 0.6);
+
+        w.window->setProperty("openTaskId", "T-1");
+        QQuickItem *detailPause = nullptr;
+        QTRY_VERIFY((detailPause = item(w.window->contentItem(), "detailPauseButton")) != nullptr);
+        QVERIFY(detailPause->property("paused").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(detailPause, "clicked"));
+        QTRY_COMPARE(app.service.receivedOps.size(), 2);
+        QCOMPARE(app.service.receivedOps.last().value("type").toString(), QString("task.resume"));
+        QTRY_COMPARE(app.backend.openCount(), 1);
+        QTRY_VERIFY(!card->property("isPaused").toBool());
+        QTRY_COMPARE(card->opacity(), 1.0);
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void columnMenuSavesAllForLaterAndResumesAll() {
+        Connected app;
+        app.service.copy("tasks", "T-1", "T-2", {{"title", "Second todo"}, {"columnId", "todo"}});
+        app.service.copy("tasks", "T-1", "T-3", {{"title", "Active elsewhere"}, {"columnId", "in-progress"}});
+        QVERIFY(app.start());
+
+        Window w(app);
+        QVERIFY(w.isShown());
+        QCOMPARE(app.backend.openCount(), 3);
+
+        QQuickItem *menuBtn = item(w.window->contentItem(), "columnMenuButton_todo");
+        QVERIFY(menuBtn);
+        QVERIFY(QMetaObject::invokeMethod(menuBtn, "clicked"));
+
+        QQuickItem *todoCol = item(w.window->contentItem(), "boardColumn_todo");
+        QVERIFY(todoCol);
+        QObject *colMenu = nullptr;
+        QTRY_VERIFY((colMenu = todoCol->findChild<QObject *>("columnMenu_todo")) != nullptr);
+        QTRY_VERIFY(colMenu->property("opened").toBool());
+        QObject *pauseAll = colMenu->findChild<QObject *>("columnPauseAll_todo");
+        QObject *resumeAll = colMenu->findChild<QObject *>("columnResumeAll_todo");
+        QVERIFY(pauseAll && resumeAll);
+        QVERIFY(pauseAll->property("visible").toBool());
+        QVERIFY(pauseAll->property("enabled").toBool());
+        QVERIFY(!resumeAll->property("visible").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(pauseAll, "triggered"));
+        QMetaObject::invokeMethod(colMenu, "close");
+        QTRY_VERIFY(!colMenu->property("visible").toBool());
+        QTRY_COMPARE(app.service.receivedOps.size(), 1);
+        QCOMPARE(app.service.receivedOps.last().value("type").toString(), QString("task.pause"));
+        QCOMPARE(app.service.receivedOps.last().value("taskIds").toArray(), QJsonArray({"T-1", "T-2"}));
+        QTRY_COMPARE(app.backend.openCount(), 1);
+        QQuickItem *card1 = item(w.window->contentItem(), "taskCard_T-1");
+        QQuickItem *card2 = item(w.window->contentItem(), "taskCard_T-2");
+        QVERIFY(card1 && card2);
+        QTRY_VERIFY(card1->property("isPaused").toBool());
+        QTRY_VERIFY(card2->property("isPaused").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(menuBtn, "clicked"));
+        QTRY_VERIFY(colMenu->property("opened").toBool());
+        QVERIFY(!pauseAll->property("enabled").toBool());
+        QVERIFY(resumeAll->property("visible").toBool());
+        QVERIFY(resumeAll->property("enabled").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(resumeAll, "triggered"));
+        QTRY_COMPARE(app.service.receivedOps.size(), 2);
+        QCOMPARE(app.service.receivedOps.last().value("type").toString(), QString("task.resume"));
+        QCOMPARE(app.service.receivedOps.last().value("taskIds").toArray(), QJsonArray({"T-1", "T-2"}));
+        QTRY_COMPARE(app.backend.openCount(), 3);
+        QTRY_VERIFY(!card1->property("isPaused").toBool());
+        QTRY_VERIFY(!card2->property("isPaused").toBool());
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void notesDialogHeaderAlignsCleanly() {
+        Connected app;
+        QVERIFY(app.start());
+        Window w(app);
+        QVERIFY(w.isShown());
+
+        QObject *notes = w.find("notesDialog");
+        QVERIFY(notes);
+        QVERIFY(QMetaObject::invokeMethod(notes, "open"));
+        QTRY_VERIFY(w.isOpen("notesDialog"));
+
+        QQuickItem *header = item(w.window->contentItem(), "notesHeader");
+        QQuickItem *toggleBtn = item(w.window->contentItem(), "notesSidebarToggle");
+        QQuickItem *titleLbl = item(w.window->contentItem(), "notesTitleLabel");
+        QQuickItem *countBadge = item(w.window->contentItem(), "notesCountBadge");
+        QQuickItem *newBtn = item(w.window->contentItem(), "notesNewButton");
+        QQuickItem *closeBtn = item(w.window->contentItem(), "notesCloseButton");
+        QVERIFY(header && toggleBtn && titleLbl && countBadge && newBtn && closeBtn);
+
+        QTRY_VERIFY(qAbs(header->height() - 52.0) < 0.5 && newBtn->width() > 0.0);
+        const qreal centerY = header->height() / 2.0;
+
+        QList<QPair<QString, QRectF>> rects;
+        for (const auto &entry : QList<QPair<const char *, QQuickItem *>>{
+                 {"toggle", toggleBtn}, {"title", titleLbl}, {"count", countBadge},
+                 {"new", newBtn}, {"close", closeBtn}}) {
+            QQuickItem *ctrl = entry.second;
+            QVERIFY2(ctrl->isVisible(), entry.first);
+            const QRectF r = ctrl->mapRectToItem(header, QRectF(0, 0, ctrl->width(), ctrl->height()));
+            QVERIFY2(r.width() > 0.0 && r.height() > 0.0, entry.first);
+            QVERIFY2(r.left() >= -0.5 && r.right() <= header->width() + 0.5,
+                     qPrintable(QString("%1 horizontal [%2, %3] outside header width %4")
+                                    .arg(entry.first).arg(r.left()).arg(r.right()).arg(header->width())));
+            QVERIFY2(qAbs(r.center().y() - centerY) <= 2.0,
+                     qPrintable(QString("%1 centerY %2 misaligned from header centerY %3")
+                                    .arg(entry.first).arg(r.center().y()).arg(centerY)));
+            rects << qMakePair(QString::fromLatin1(entry.first), r);
+        }
+        std::sort(rects.begin(), rects.end(), [](const auto &a, const auto &b) {
+            return a.second.left() < b.second.left();
+        });
+        for (int i = 1; i < rects.size(); ++i) {
+            QVERIFY2(rects[i - 1].second.right() <= rects[i].second.left() + 0.5,
+                     qPrintable(QString("%1 overlaps %2").arg(rects[i - 1].first, rects[i].first)));
+        }
+
+        QQuickItem *sidebarIcon = item(toggleBtn, "notesSidebarIcon");
+        QQuickItem *closeIcon = item(closeBtn, "notesCloseIcon");
+        QVERIFY(sidebarIcon && closeIcon);
+        const QRectF sRect = sidebarIcon->mapRectToItem(toggleBtn, QRectF(0, 0, sidebarIcon->width(), sidebarIcon->height()));
+        QVERIFY2(qAbs(sRect.center().x() - toggleBtn->width() / 2.0) <= 0.5
+                     && qAbs(sRect.center().y() - toggleBtn->height() / 2.0) <= 0.5,
+                 qPrintable(QString("sidebarIcon center (%1,%2) != button center (%3,%4)")
+                                .arg(sRect.center().x()).arg(sRect.center().y())
+                                .arg(toggleBtn->width() / 2.0).arg(toggleBtn->height() / 2.0)));
+        const QRectF cRect = closeIcon->mapRectToItem(closeBtn, QRectF(0, 0, closeIcon->width(), closeIcon->height()));
+        QVERIFY2(qAbs(cRect.center().x() - closeBtn->width() / 2.0) <= 0.5
+                     && qAbs(cRect.center().y() - closeBtn->height() / 2.0) <= 0.5,
+                 qPrintable(QString("closeIcon center (%1,%2) != button center (%3,%4)")
+                                .arg(cRect.center().x()).arg(cRect.center().y())
+                                .arg(closeBtn->width() / 2.0).arg(closeBtn->height() / 2.0)));
+
+        QVERIFY(!notes->property("listHidden").toBool());
+        QVERIFY(QMetaObject::invokeMethod(toggleBtn, "clicked"));
+        QTRY_VERIFY(notes->property("listHidden").toBool());
+        QVERIFY(QMetaObject::invokeMethod(toggleBtn, "clicked"));
+        QTRY_VERIFY(!notes->property("listHidden").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(closeBtn, "clicked"));
+        QTRY_VERIFY(!notes->property("visible").toBool());
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
 };
