@@ -188,6 +188,10 @@ Dialog {
                     implicitWidth: 32
                     implicitHeight: 32
                     padding: 0
+                    leftPadding: 0
+                    rightPadding: 0
+                    topPadding: 0
+                    bottomPadding: 0
                     topInset: 0
                     bottomInset: 0
                     leftInset: 0
@@ -212,6 +216,7 @@ Dialog {
 
                     contentItem: Item {
                         Rectangle {
+                            objectName: "notesSidebarIcon"
                             anchors.centerIn: parent
                             width: 14
                             height: 12
@@ -291,6 +296,10 @@ Dialog {
                     implicitWidth: 32
                     implicitHeight: 32
                     padding: 0
+                    leftPadding: 0
+                    rightPadding: 0
+                    topPadding: 0
+                    bottomPadding: 0
                     topInset: 0
                     bottomInset: 0
                     leftInset: 0
@@ -312,6 +321,7 @@ Dialog {
                     }
 
                     contentItem: Item {
+                        objectName: "notesCloseIcon"
                         Rectangle {
                             anchors.centerIn: parent
                             width: 12

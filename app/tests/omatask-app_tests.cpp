@@ -2575,6 +2575,22 @@ private slots:
                      qPrintable(QString("%1 overlaps %2").arg(rects[i - 1].first, rects[i].first)));
         }
 
+        QQuickItem *sidebarIcon = item(toggleBtn, "notesSidebarIcon");
+        QQuickItem *closeIcon = item(closeBtn, "notesCloseIcon");
+        QVERIFY(sidebarIcon && closeIcon);
+        const QRectF sRect = sidebarIcon->mapRectToItem(toggleBtn, QRectF(0, 0, sidebarIcon->width(), sidebarIcon->height()));
+        QVERIFY2(qAbs(sRect.center().x() - toggleBtn->width() / 2.0) <= 0.5
+                     && qAbs(sRect.center().y() - toggleBtn->height() / 2.0) <= 0.5,
+                 qPrintable(QString("sidebarIcon center (%1,%2) != button center (%3,%4)")
+                                .arg(sRect.center().x()).arg(sRect.center().y())
+                                .arg(toggleBtn->width() / 2.0).arg(toggleBtn->height() / 2.0)));
+        const QRectF cRect = closeIcon->mapRectToItem(closeBtn, QRectF(0, 0, closeIcon->width(), closeIcon->height()));
+        QVERIFY2(qAbs(cRect.center().x() - closeBtn->width() / 2.0) <= 0.5
+                     && qAbs(cRect.center().y() - closeBtn->height() / 2.0) <= 0.5,
+                 qPrintable(QString("closeIcon center (%1,%2) != button center (%3,%4)")
+                                .arg(cRect.center().x()).arg(cRect.center().y())
+                                .arg(closeBtn->width() / 2.0).arg(closeBtn->height() / 2.0)));
+
         QVERIFY(!notes->property("listHidden").toBool());
         QVERIFY(QMetaObject::invokeMethod(toggleBtn, "clicked"));
         QTRY_VERIFY(notes->property("listHidden").toBool());
