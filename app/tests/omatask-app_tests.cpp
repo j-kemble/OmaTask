@@ -15,6 +15,7 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QWheelEvent>
 #include <QtTest>
 #include <functional>
 #include <memory>
@@ -2093,10 +2094,12 @@ private slots:
                                     .arg(curr.second.left())));
         }
 
-        // Hidden filter count should show (2).
-        QVERIFY2(overflowBtn->property("text").toString().contains("(2)"),
-                 qPrintable(QString("Expected '(2)' in overflow text, got '%1'")
-                                .arg(overflowBtn->property("text").toString())));
+        // Hidden filter count and Menu▾ label should be shown.
+        const QString overflowText = overflowBtn->property("text").toString();
+        QVERIFY2(overflowText.contains("Menu") && overflowText.contains(QStringLiteral("▾"))
+                     && overflowText.contains("(2)"),
+                 qPrintable(QString("Expected 'Menu', '▾', and '(2)' in overflow text, got '%1'")
+                                .arg(overflowText)));
 
         // Open overflow menu -> Priorities.
         QVERIFY(QMetaObject::invokeMethod(overflowBtn, "clicked"));
@@ -2269,6 +2272,145 @@ private slots:
         strip->setProperty("contentX", maxScrollX);
         QTRY_VERIFY(col5->isVisible() && col5->property("modelActive").toBool());
         QTRY_COMPARE(col5->property("taskCount").toInt(), 2);
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void tiledViewArrowKeyTaskNavigationAndEnterOpensDetail() {
+        Connected app;
+        QJsonArray tasks = app.service.board.value("tasks").toArray();
+        auto makeTask = [&](const QString &id, const QString &title) {
+            QJsonObject t = tasks.at(0).toObject();
+            t.insert("id", id);
+            t.insert("title", title);
+            t.insert("columnId", "todo");
+            return t;
+        };
+        tasks.append(makeTask("T-2", "Second task"));
+        tasks.append(makeTask("T-3", "Third task"));
+        tasks.append(makeTask("T-4", "Fourth task"));
+        app.service.board.insert("tasks", tasks);
+        QVERIFY(app.start());
+
+        Window w(app);
+        QVERIFY(w.isShown());
+        w.window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(w.window));
+
+        QQuickItem *strip = item(w.window->contentItem(), "tiledStrip");
+        QQuickItem *col0 = item(w.window->contentItem(), "boardColumn_todo");
+        QVERIFY(strip && col0);
+        QTRY_VERIFY(strip->width() > 0.0);
+        QTRY_COMPARE(col0->property("taskColumns").toInt(), 2);
+
+        // 2-column grid navigation: row 0 = [T-1, T-2], row 1 = [T-3, T-4].
+        QTest::keyClick(w.window, Qt::Key_Down);
+        QTRY_COMPARE(w.window->property("focusedTaskId").toString(), QString("T-1"));
+        QTest::keyClick(w.window, Qt::Key_Right);
+        QTRY_COMPARE(w.window->property("focusedTaskId").toString(), QString("T-2"));
+        QTest::keyClick(w.window, Qt::Key_Down);
+        QTRY_COMPARE(w.window->property("focusedTaskId").toString(), QString("T-4"));
+        QTest::keyClick(w.window, Qt::Key_Left);
+        QTRY_COMPARE(w.window->property("focusedTaskId").toString(), QString("T-3"));
+        QTest::keyClick(w.window, Qt::Key_Up);
+        QTRY_COMPARE(w.window->property("focusedTaskId").toString(), QString("T-1"));
+
+        // Enter opens task detail, Escape closes it (keeping focusedTaskId on T-1).
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QTRY_COMPARE(w.window->property("openTaskId").toString(), QString("T-1"));
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QTRY_COMPARE(w.window->property("openTaskId").toString(), QString(""));
+        QCOMPARE(w.window->property("focusedTaskId").toString(), QString("T-1"));
+
+        // Shrink column 0 to 0.25 -> 1-column linear navigation.
+        QMetaObject::invokeMethod(w.window, "setTiledFraction",
+                                  Q_ARG(QVariant, QString("todo")), Q_ARG(QVariant, 0.25));
+        QTRY_COMPARE(col0->property("taskColumns").toInt(), 1);
+        QTest::keyClick(w.window, Qt::Key_Down);
+        QTRY_COMPARE(w.window->property("focusedTaskId").toString(), QString("T-2"));
+        QTest::keyClick(w.window, Qt::Key_Down);
+        QTRY_COMPARE(w.window->property("focusedTaskId").toString(), QString("T-3"));
+        QTest::keyClick(w.window, Qt::Key_Up);
+        QTRY_COMPARE(w.window->property("focusedTaskId").toString(), QString("T-2"));
+
+        // Switching focused column clears focusedTaskId.
+        const Qt::KeyboardModifiers mods = Qt::ControlModifier | Qt::ShiftModifier;
+        QTest::keyClick(w.window, Qt::Key_Right, mods);
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("in-progress"));
+        QTRY_COMPARE(w.window->property("focusedTaskId").toString(), QString(""));
+
+        // Return to todo and open card menu -> overlay focus disables task arrow/enter shortcuts.
+        QTest::keyClick(w.window, Qt::Key_Left, mods);
+        QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("todo"));
+        QQuickItem *card = nullptr;
+        QTRY_VERIFY((card = item(w.window->contentItem(), "taskCard_T-1")) != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(card, "openMenu"));
+        QTRY_VERIFY(card->property("menuOpen").toBool());
+        QTRY_VERIFY(w.window->property("overlayItemFocused").toBool());
+        QVERIFY(!w.window->property("taskShortcutsEnabled").toBool());
+
+        QTest::keyClick(w.window, Qt::Key_Down);
+        QTest::qWait(50);
+        QCOMPARE(w.window->property("focusedTaskId").toString(), QString(""));
+        QCOMPARE(w.window->property("openTaskId").toString(), QString(""));
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QTRY_VERIFY(!card->property("menuOpen").toBool());
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void tiledViewCtrlShiftWheelScrollsColumns() {
+        Connected app;
+        QJsonArray cols = app.service.board.value("columns").toArray();
+        cols.append(QJsonObject{
+            {"id", "review"},
+            {"formerIds", QJsonArray{}},
+            {"name", "Review"},
+            {"tone", "blue"},
+            {"done", false},
+            {"wipLimit", QJsonValue::Null},
+        });
+        app.service.board.insert("columns", cols);
+        QVERIFY(app.start());
+
+        Window w(app);
+        QVERIFY(w.isShown());
+        w.window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(w.window));
+
+        QQuickItem *strip = item(w.window->contentItem(), "tiledStrip");
+        QQuickItem *col0 = item(w.window->contentItem(), "boardColumn_todo");
+        QVERIFY(strip && col0);
+        QTRY_VERIFY(strip->width() > 0.0 && col0->width() > 0.0);
+        QCOMPARE(strip->property("contentX").toReal(), 0.0);
+
+        const QPointF scenePos = col0->mapToScene(QPointF(col0->width() / 2.0, col0->height() / 2.0));
+        const QPointF globalPos = w.window->mapToGlobal(scenePos);
+        auto sendWheel = [&](QPoint angleDelta, Qt::KeyboardModifiers mods) {
+            QWheelEvent ev(scenePos, globalPos, QPoint(), angleDelta, Qt::NoButton, mods,
+                           Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(w.window, &ev);
+        };
+
+        // Unmodified wheel must not scroll horizontally.
+        sendWheel(QPoint(0, -120), Qt::NoModifier);
+        QTest::qWait(50);
+        QCOMPARE(strip->property("contentX").toReal(), 0.0);
+
+        // Ctrl+Shift + vertical wheel scrolls right.
+        const Qt::KeyboardModifiers mods = Qt::ControlModifier | Qt::ShiftModifier;
+        sendWheel(QPoint(0, -120), mods);
+        QTRY_VERIFY(strip->property("contentX").toReal() > 0.0);
+        const qreal afterFirst = strip->property("contentX").toReal();
+
+        // Axis-swapped horizontal wheel (Shift on Wayland/X11) also scrolls right.
+        sendWheel(QPoint(-120, 0), mods);
+        QTRY_VERIFY(strip->property("contentX").toReal() > afterFirst);
+        const qreal afterSecond = strip->property("contentX").toReal();
+
+        // Opposite vertical wheel scrolls back left.
+        sendWheel(QPoint(0, 240), mods);
+        QTRY_VERIFY(strip->property("contentX").toReal() < afterSecond);
 
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }

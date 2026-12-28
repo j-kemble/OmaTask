@@ -26,6 +26,7 @@ ApplicationWindow {
     property string addingColumnId: ""
     property string maximizedColumnId: ""
     property string focusedColumnId: ""
+    property string focusedTaskId: ""
     property var tiledWidthFractions: ({})
     property var tiledSavedFractions: ({})
     property string pendingFocusColumnId: ""
@@ -102,11 +103,23 @@ ApplicationWindow {
         if (!f) return false
         return (f instanceof TextInput) || (f instanceof TextEdit)
     }
+    readonly property bool overlayItemFocused: {
+        var f = win.activeFocusItem
+        var ov = win.Overlay.overlay
+        if (!f || !ov) return false
+        var p = f
+        while (p) {
+            if (p === ov) return true
+            p = p.parent
+        }
+        return false
+    }
     readonly property bool modalOpen: quickAddDialog.opened || columnEditor.opened
                                       || priorityEditor.opened || projectEditor.opened
                                       || notesDialog.opened || conflictDialog.opened
                                       || unsavedDialog.opened || help.opened
     readonly property bool typing: textInputFocused || modalOpen
+    readonly property bool taskShortcutsEnabled: win.viewMode === 0 && !win.typing && !win.overlayItemFocused
 
     // --- Drag-and-drop state ---
     property var dragTask: null
@@ -269,6 +282,7 @@ ApplicationWindow {
 
     // --- Navigation / action helpers ---
     function openTask(taskId) {
+        focusedTaskId = taskId
         openTaskId = taskId
     }
 
@@ -282,6 +296,7 @@ ApplicationWindow {
             maximizedColumnId = ""
         }
         addingColumnId = ""
+        focusedTaskId = ""
         viewMode = nextMode
     }
 
@@ -391,6 +406,13 @@ ApplicationWindow {
             else
                 win.pendingFocusColumnId = columnId
         }
+        function onBoardChanged() {
+            if (win.focusedTaskId !== "") {
+                const ft = backend.taskById(win.focusedTaskId)
+                if (!ft || !ft.id || ft.archivedAt)
+                    win.focusedTaskId = ""
+            }
+        }
         function onColumnsChanged() {
             const remap = {}
             const validIds = {}
@@ -482,6 +504,11 @@ ApplicationWindow {
     Shortcut { sequences: ["Ctrl+Shift+-", "Ctrl+Shift+_"]; enabled: win.viewMode === 0 && !win.typing; onActivated: if (tiledLoader.item) tiledLoader.item.shrinkFocused() }
     Shortcut { sequence: "Ctrl+Shift+Left"; enabled: win.viewMode === 0 && !win.typing; onActivated: if (tiledLoader.item) tiledLoader.item.focusLeft() }
     Shortcut { sequence: "Ctrl+Shift+Right"; enabled: win.viewMode === 0 && !win.typing; onActivated: if (tiledLoader.item) tiledLoader.item.focusRight() }
+    Shortcut { sequence: "Up"; enabled: win.taskShortcutsEnabled; onActivated: if (tiledLoader.item) tiledLoader.item.navigateTask("up") }
+    Shortcut { sequence: "Down"; enabled: win.taskShortcutsEnabled; onActivated: if (tiledLoader.item) tiledLoader.item.navigateTask("down") }
+    Shortcut { sequence: "Left"; enabled: win.taskShortcutsEnabled; onActivated: if (tiledLoader.item) tiledLoader.item.navigateTask("left") }
+    Shortcut { sequence: "Right"; enabled: win.taskShortcutsEnabled; onActivated: if (tiledLoader.item) tiledLoader.item.navigateTask("right") }
+    Shortcut { sequences: ["Return", "Enter"]; enabled: win.taskShortcutsEnabled; onActivated: if (tiledLoader.item) tiledLoader.item.openFocusedTask() }
     Shortcut {
         sequence: "Escape"
         enabled: !win.modalOpen
@@ -500,6 +527,7 @@ ApplicationWindow {
                 win.searchQuery = ""
                 searchField.focus = false
             }
+            else if (win.focusedTaskId !== "") win.focusedTaskId = ""
         }
     }
 
@@ -799,8 +827,9 @@ ApplicationWindow {
                         id: toolbarOverflowButton
                         objectName: "toolbarOverflowButton"
                         visible: win.compactToolbar
-                        text: win.hiddenFilterCount > 0 ? "⋯ (" + win.hiddenFilterCount + ")" : "⋯"
-                        flat: true
+                        text: win.hiddenFilterCount > 0
+                            ? qsTr("Menu") + " (" + win.hiddenFilterCount + ") ▾"
+                            : qsTr("Menu") + " ▾"
                         focusPolicy: Qt.NoFocus
                         leftPadding: 10
                         rightPadding: 10
@@ -808,8 +837,26 @@ ApplicationWindow {
                         bottomPadding: 6
                         implicitHeight: 34
                         Material.roundedScale: theme.radius
+                        background: Rectangle {
+                            radius: Math.min(6, theme.radius)
+                            color: toolbarOverflowButton.down
+                                ? theme.colors.selection
+                                : (toolbarOverflowButton.hovered
+                                    ? Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08))
+                                    : "transparent")
+                            border.width: 1
+                            border.color: win.hiddenFilterCount > 0 ? theme.accent : theme.colors.selection
+                        }
+                        font.weight: Font.Medium
+                        contentItem: SafeLabel {
+                            text: toolbarOverflowButton.text
+                            font: toolbarOverflowButton.font
+                            color: theme.foreground
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("More")
+                        ToolTip.text: qsTr("Filters, priorities, and notes")
                         onClicked: toolbarOverflowMenu.popup(toolbarOverflowButton, 0, toolbarOverflowButton.height)
                     }
 
@@ -1148,10 +1195,12 @@ ApplicationWindow {
                     { keys: "B", action: qsTr("Board view") },
                     { keys: "L", action: qsTr("List view") },
                     { keys: "A", action: qsTr("Archive view") },
+                    { keys: "↑↓←→ / Enter", action: qsTr("Navigate and open tasks") },
                     { keys: "Ctrl+Shift+←", action: qsTr("Focus left window") },
                     { keys: "Ctrl+Shift+→", action: qsTr("Focus right window") },
                     { keys: "Ctrl+Shift++", action: qsTr("Widen focused window") },
                     { keys: "Ctrl+Shift+-", action: qsTr("Narrow focused window") },
+                    { keys: "Ctrl+Shift+Wheel", action: qsTr("Scroll windows") },
                     { keys: "O", action: qsTr("Open notes") },
                     { keys: "Esc", action: qsTr("Close panel or clear") },
                     { keys: "? / F1", action: qsTr("Show or hide the shortcuts") },
@@ -1162,7 +1211,7 @@ ApplicationWindow {
                     spacing: 24
 
                     SafeLabel {
-                        Layout.preferredWidth: 128
+                        Layout.preferredWidth: 144
                         text: modelData.keys
                         color: theme.accent
                         font.bold: true

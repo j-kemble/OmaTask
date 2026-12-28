@@ -117,4 +117,28 @@ Item {
             }
         }
     }
+
+    // Intercept Ctrl+Shift+Wheel above column ListViews to scroll horizontally across columns.
+    Item {
+        anchors.fill: hScroll
+        z: 50
+
+        WheelHandler {
+            acceptedModifiers: Qt.ControlModifier | Qt.ShiftModifier
+            onWheel: function(event) {
+                // Wayland/X11 may swap vertical wheel into x when Shift is held.
+                const dy = event.angleDelta.y
+                const dx = event.angleDelta.x
+                const delta = Math.abs(dy) >= Math.abs(dx) ? dy : dx
+                if (delta === 0) {
+                    event.accepted = false
+                    return
+                }
+                event.accepted = true
+                const maxX = Math.max(0, boardRoot.totalContentWidth - hScroll.width)
+                const step = -delta * 1.5
+                hScroll.contentX = Math.max(0, Math.min(maxX, hScroll.contentX + step))
+            }
+        }
+    }
 }

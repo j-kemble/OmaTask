@@ -21,6 +21,8 @@ Rectangle {
         : "transparent"
     readonly property bool isDone: Boolean(task && task.completedAt)
     readonly property bool isSelected: Boolean(task && hostWindow && hostWindow.openTaskId === task.id)
+    readonly property bool isKeyboardFocused: Boolean(hostWindow && task && task.id
+                                                      && hostWindow.focusedTaskId === task.id)
     readonly property bool isHighlighted: Boolean(task && task.id && backend.highlightedIds.indexOf(task.id) !== -1)
     readonly property bool isBlocked: {
         if (!task || !task.blockedBy || task.blockedBy.length === 0) return false
@@ -42,10 +44,12 @@ Rectangle {
     radius: Math.min(6, Math.max(2, theme.radius))
     color: isSelected
         ? Qt.tint(theme.background, Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.14))
-        : (cardHover.hovered ? Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06))
-                             : Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.03)))
-    border.width: isHighlighted || isSelected ? 1.5 : 1
-    border.color: isHighlighted ? theme.accent : (isSelected ? theme.accent : theme.colors.selection)
+        : (isKeyboardFocused
+            ? Qt.tint(theme.background, Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.09))
+            : (cardHover.hovered ? Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06))
+                                 : Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.03))))
+    border.width: isKeyboardFocused ? 2 : (isHighlighted || isSelected ? 1.5 : 1)
+    border.color: (isKeyboardFocused || isHighlighted || isSelected) ? theme.accent : theme.colors.selection
     opacity: isBeingDragged ? 0.35 : (isDone ? 0.72 : 1.0)
 
     Behavior on border.color { ColorAnimation { duration: 150 } }

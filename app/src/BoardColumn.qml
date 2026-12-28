@@ -73,6 +73,14 @@ Rectangle {
     // Exposed for drag hit-testing and auto-scrolling in Main.qml.
     function listViewRef() { return taskList }
 
+    function scrollTaskIntoView(taskIndex) {
+        if (taskIndex < 0 || taskIndex >= colRoot.taskCount)
+            return
+        const rowIdx = Math.floor(taskIndex / colRoot.taskColumns)
+        if (rowIdx >= 0 && rowIdx < taskList.count)
+            taskList.positionViewAtIndex(rowIdx, ListView.Contain)
+    }
+
     function dropTargetAt(wx, wy, draggedId) {
         const fullW = Math.max(0, taskList.width - 4)
         if (!hostWindow || !hostWindow.contentItem)

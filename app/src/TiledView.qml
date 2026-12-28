@@ -112,6 +112,11 @@ Item {
         }
     }
 
+    function focusedColumnItem() {
+        const idx = indexOfColumn(tiledRoot.effectiveFocusedId)
+        return (idx >= 0 && idx < colRepeater.count) ? colRepeater.itemAt(idx) : null
+    }
+
     function flickableRef() { return stripFlick }
 
     function focusColumn(columnId, animate) {
@@ -119,9 +124,76 @@ Item {
         if (idx === -1)
             return
         const doAnimate = (animate === undefined) ? true : Boolean(animate)
+        if (tiledRoot.effectiveFocusedId !== columnId && hostWindow)
+            hostWindow.focusedTaskId = ""
         if (tiledRoot.focusedColumnId !== columnId)
             tiledRoot.requestFocusColumn(columnId)
         ensureColumnVisible(idx, doAnimate)
+    }
+
+    function navigateTask(direction) {
+        if (!hostWindow) return
+        const col = focusedColumnItem()
+        if (!col) return
+        const idx = indexOfColumn(tiledRoot.effectiveFocusedId)
+        if (idx >= 0) ensureColumnVisible(idx, true)
+        const tasks = col.tasks || []
+        const n = tasks.length
+        if (n === 0) return
+
+        const cols = col.taskColumns
+        let cur = -1
+        if (hostWindow.focusedTaskId !== "") {
+            for (let i = 0; i < n; ++i) {
+                if (tasks[i] && tasks[i].id === hostWindow.focusedTaskId) {
+                    cur = i
+                    break
+                }
+            }
+        }
+
+        let next = cur
+        if (cur === -1) {
+            next = 0
+        } else if (direction === "down") {
+            if (cols === 2) {
+                if (cur + 2 < n) next = cur + 2
+                else if (cur % 2 === 1 && cur + 1 < n) next = cur + 1
+            } else {
+                next = Math.min(n - 1, cur + 1)
+            }
+        } else if (direction === "up") {
+            if (cols === 2) {
+                next = cur >= 2 ? cur - 2 : cur
+            } else {
+                next = Math.max(0, cur - 1)
+            }
+        } else if (direction === "right") {
+            if (cols === 2 && cur % 2 === 0 && cur + 1 < n)
+                next = cur + 1
+        } else if (direction === "left") {
+            if (cols === 2 && cur % 2 === 1)
+                next = cur - 1
+        }
+
+        if (next >= 0 && next < n && tasks[next] && tasks[next].id) {
+            hostWindow.focusedTaskId = tasks[next].id
+            col.scrollTaskIntoView(next)
+        }
+    }
+
+    function openFocusedTask() {
+        if (!hostWindow || hostWindow.focusedTaskId === "")
+            return
+        const col = focusedColumnItem()
+        if (!col) return
+        const tasks = col.tasks || []
+        for (let i = 0; i < tasks.length; ++i) {
+            if (tasks[i] && tasks[i].id === hostWindow.focusedTaskId) {
+                hostWindow.openTask(hostWindow.focusedTaskId)
+                return
+            }
+        }
     }
 
     function focusLeft() {
@@ -247,6 +319,7 @@ Item {
             height: stripFlick.height
 
             Repeater {
+                id: colRepeater
                 model: backend.columns
                 delegate: BoardColumn {
                     required property var modelData
@@ -284,6 +357,30 @@ Item {
                     onRequestFocus: function(cid) { tiledRoot.focusColumn(cid, true) }
                     onRequestToggleMaximize: function(cid) { tiledRoot.toggleMaximizeColumn(cid) }
                 }
+            }
+        }
+    }
+
+    // Intercept Ctrl+Shift+Wheel above column ListViews to scroll horizontally across windows.
+    Item {
+        anchors.fill: stripFlick
+        z: 50
+
+        WheelHandler {
+            acceptedModifiers: Qt.ControlModifier | Qt.ShiftModifier
+            onWheel: function(event) {
+                // Wayland/X11 may swap vertical wheel into x when Shift is held.
+                const dy = event.angleDelta.y
+                const dx = event.angleDelta.x
+                const delta = Math.abs(dy) >= Math.abs(dx) ? dy : dx
+                if (delta === 0) {
+                    event.accepted = false
+                    return
+                }
+                event.accepted = true
+                scrollAnim.stop()
+                const step = -delta * 1.5
+                stripFlick.contentX = Math.max(0, Math.min(tiledRoot.maxScrollX(), stripFlick.contentX + step))
             }
         }
     }
