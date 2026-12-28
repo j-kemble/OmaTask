@@ -3,54 +3,42 @@ set -euo pipefail
 
 prefix="${PREFIX:-$HOME/.local}"
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
-plugin_dir="$config_home/omarchy/plugins/taskview.bar"
+plugin_dir="$config_home/omarchy/plugins/omatask.bar"
 shell_json="$config_home/omarchy/shell.json"
 bindings_file="$config_home/hypr/bindings.lua"
+source "$(cd "$(dirname "$0")" && pwd)/lib/config.sh"
 
 # 1. Remove app binary, .desktop entry, icon, and license.
 rm -f \
-  "$prefix/bin/taskview-app" \
-  "$prefix/share/applications/taskview-app.desktop" \
-  "$prefix/share/icons/hicolor/scalable/apps/taskview-app.svg" \
-  "$prefix/share/licenses/taskview-app/LICENSE"
-rmdir "$prefix/share/licenses/taskview-app" 2>/dev/null || true
+  "$prefix/bin/omatask-app" \
+  "$prefix/share/applications/omatask-app.desktop" \
+  "$prefix/share/icons/hicolor/scalable/apps/omatask-app.svg" \
+  "$prefix/share/licenses/omatask-app/LICENSE"
+rmdir "$prefix/share/licenses/omatask-app" 2>/dev/null || true
 
 # 2. Remove the Omarchy bar widget and drop it from shell.json bar layout if present.
 rm -rf "$plugin_dir"
 if [[ -f "$shell_json" ]] && command -v jq >/dev/null 2>&1; then
-  tmp_shell="$(mktemp)"
-  if jq '
+  if next_shell="$(jq '
     if (.bar.layout | type) == "object" then
       .bar.layout |= with_entries(
         if (.value | type) == "array" then
-          .value |= map(select((if type == "string" then . else .id // empty end) != "taskview.bar"))
+          .value |= map(select((if type == "string" then . else .id // empty end) != "omatask.bar"))
         else . end
       )
     else . end
-  ' "$shell_json" > "$tmp_shell"; then
-    cat "$tmp_shell" > "$shell_json"
-    rm -f "$tmp_shell"
-  else
-    rm -f "$tmp_shell"
+  ' "$shell_json")" && [[ -n "$next_shell" ]]; then
+    replace_file "$shell_json" "$next_shell"$'\n' || echo "Could not change $shell_json" >&2
   fi
 fi
 
 # 3. Remove the Super+Shift+K binding block from Hyprland's bindings.lua.
 if [[ -f "$bindings_file" ]]; then
-  begin_marker="-- BEGIN taskview-app"
-  end_marker="-- END taskview-app"
-  tmp_file="$(mktemp)"
-  awk -v begin="$begin_marker" -v end="$end_marker" '
-    $0 == begin { skip = 1; next }
-    $0 == end { skip = 0; next }
-    !skip { print }
-  ' "$bindings_file" > "$tmp_file"
-  cat "$tmp_file" > "$bindings_file"
-  rm -f "$tmp_file"
+  set_managed_block "$bindings_file" "" || echo "The Super+Shift+K binding is still there" >&2
 
   if command -v hyprctl >/dev/null 2>&1 && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
     hyprctl reload >/dev/null 2>&1 || true
   fi
 fi
 
-echo "Uninstalled taskview-app and widget"
+echo "Uninstalled omatask-app and widget"

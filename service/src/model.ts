@@ -44,7 +44,7 @@ export const LIMITS = {
   noteBody: 50_000,
   /** Tasks an agent can name in one call. */
   batch: 50,
-  /** Keeps a full board well under the 100 MiB message limit. */
+  /** Every app gets the whole board as one line after each change, so it has to stay small. */
   boardBytes: 20 * 1024 * 1024,
 } as const;
 

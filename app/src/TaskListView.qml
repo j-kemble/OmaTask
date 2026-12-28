@@ -90,32 +90,32 @@ Item {
                         TextField {
                             id: inlineInput
                             Layout.fillWidth: true
-                            placeholderText: qsTr("New task in %1").arg(group.modelData.name)
+                            // Without the column's name: a placeholder can take its text for HTML.
+                            placeholderText: qsTr("Task title")
                             maximumLength: 300
-                            onAccepted: {
-                                if (text.trim() !== "") {
-                                    backend.createTask(text.trim(), group.modelData.id, "", "none",
-                                                       hostWindow.filterProjectId, "", [], "top")
-                                    text = ""
-                                }
-                            }
-                            Keys.onEscapePressed: {
-                                text = ""
-                                listRoot.requestCancelAdd()
-                            }
+                            text: hostWindow.addingText
+                            onTextChanged: hostWindow.addingText = text
+                            onAccepted: hostWindow.submitAdding(group.modelData.id)
+                            Keys.onEscapePressed: listRoot.requestCancelAdd()
                         }
                         AccentButton {
                             text: qsTr("Add")
-                            enabled: backend.connected && inlineInput.text.trim() !== ""
-                            onClicked: {
-                                backend.createTask(inlineInput.text.trim(), group.modelData.id, "", "none",
-                                                   hostWindow.filterProjectId, "", [], "top")
-                                inlineInput.text = ""
-                            }
+                            enabled: backend.connected && !hostWindow.adding && inlineInput.text.trim() !== ""
+                            onClicked: hostWindow.submitAdding(group.modelData.id)
                         }
                         onVisibleChanged: {
-                            if (visible) Qt.callLater(function() { inlineInput.forceActiveFocus() })
+                            if (visible)
+                                Qt.callLater(function() { if (inlineInput) inlineInput.forceActiveFocus() })
                         }
+                    }
+
+                    SafeLabel {
+                        visible: listRoot.addingColumnId === group.modelData.id && hostWindow.addingError !== ""
+                        Layout.fillWidth: true
+                        text: qsTr("Not saved: %1").arg(hostWindow.addingError)
+                        color: theme.colors.red
+                        font.pixelSize: 11
+                        wrapMode: Text.Wrap
                     }
 
                     Repeater {

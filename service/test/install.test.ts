@@ -12,7 +12,7 @@ let home: string;
 let env: Record<string, string>;
 
 beforeEach(async () => {
-  home = await fs.mkdtemp(path.join(os.tmpdir(), "taskview-install-"));
+  home = await fs.mkdtemp(path.join(os.tmpdir(), "omatask-install-"));
   const fake = path.join(home, "fake");
   await fs.mkdir(fake);
   // `restart` starts the installed service, and `disable` stops it.
@@ -25,7 +25,7 @@ case "$*" in
 esac
 case "$*" in
   *restart*) [ -n "\${FAKE_BROKEN:-}" ] || {
-    setsid /usr/bin/node "$HOME/.local/lib/taskview/taskview-service.mjs" >"$HOME/service.log" 2>&1 &
+    setsid /usr/bin/node "$HOME/.local/lib/omatask/omatask-service.mjs" >"$HOME/service.log" 2>&1 &
     echo $! > "$HOME/pid"; } ;;
 esac
 `,
@@ -33,11 +33,11 @@ esac
   );
   env = {
     HOME: home,
-    TASKVIEW_NO_BUILD: "1",
+    OMATASK_NO_BUILD: "1",
     PATH: `${fake}:/usr/bin`,
-    TASKVIEW_SOCKET: path.join(home, "run", "t.sock"),
-    TASKVIEW_DATA_DIR: path.join(home, "data"),
-    TASKVIEW_IMPORT_FROM: "",
+    OMATASK_SOCKET: path.join(home, "run", "t.sock"),
+    OMATASK_DATA_DIR: path.join(home, "data"),
+    OMATASK_IMPORT_FROM: "",
   };
 });
 afterEach(async () => {
@@ -59,16 +59,16 @@ const command = (name: string, ...args: string[]) =>
 
 it("installs, updates without losing the board, and uninstalls without deleting it", async () => {
   expect((await script("install")).stdout).toContain("is running");
-  await command("taskview-cli", "create", "Kept");
+  await command("omatask", "create", "Kept");
   await script("install");
-  expect((await command("taskview-cli", "list")).stdout).toContain("Kept");
+  expect((await command("omatask", "list")).stdout).toContain("Kept");
   for (const agent of [".claude", ".agents"]) {
-    const skill = path.join(home, agent, "skills/taskview-app/SKILL.md");
-    expect(await fs.readFile(skill, "utf8")).toContain("name: taskview-app");
+    const skill = path.join(home, agent, "skills/omatask/SKILL.md");
+    expect(await fs.readFile(skill, "utf8")).toContain("name: omatask");
   }
   await script("uninstall");
-  await expect(fs.lstat(path.join(home, ".local/bin/taskview-cli"))).rejects.toThrow();
-  await expect(fs.lstat(path.join(home, ".claude/skills/taskview-app"))).rejects.toThrow();
+  await expect(fs.lstat(path.join(home, ".local/bin/omatask"))).rejects.toThrow();
+  await expect(fs.lstat(path.join(home, ".claude/skills/omatask"))).rejects.toThrow();
   expect(await fs.readFile(path.join(home, "data/board.json"), "utf8")).toContain("Kept");
 }, 20_000);
 
@@ -81,7 +81,7 @@ it("never touches the command and skill of the Paseo plugin", async () => {
     await fs.symlink(plugin, path.join(home, link));
   }
   await script("install");
-  expect((await command("taskview-cli", "status")).stdout).toContain("is running");
+  expect((await command("omatask", "status")).stdout).toContain("is running");
   await script("uninstall");
   for (const link of links) expect(await fs.readlink(path.join(home, link))).toBe(plugin);
 }, 20_000);

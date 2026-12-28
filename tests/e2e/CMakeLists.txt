@@ -1,6 +1,6 @@
 # The real window against the real service. Run with bin/test-e2e.
 cmake_minimum_required(VERSION 3.21)
-project(taskview-e2e LANGUAGES CXX)
+project(omatask-e2e LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)

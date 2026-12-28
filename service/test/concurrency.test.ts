@@ -11,7 +11,7 @@ let dir: string;
 let store: BoardStore;
 
 beforeEach(async () => {
-  dir = await fs.mkdtemp(path.join(os.tmpdir(), "taskview-concurrency-"));
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), "omatask-concurrency-"));
   store = createBoardStore({ file: path.join(dir, "board.json") });
   await store.load();
 });

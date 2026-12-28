@@ -2,11 +2,11 @@ import fs from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { createInterface } from "node:readline";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { readLines } from "../src/client";
 import { createCommands } from "../src/commands";
 import type { Actor } from "../src/model";
-import { type BoardServer, MAX_REQUEST_BYTES, startServer } from "../src/server";
+import { type BoardServer, MAX_ANSWERING, MAX_REQUEST_BYTES, startServer } from "../src/server";
 import { type BoardStore, createBoardStore } from "../src/store";
 
 const agent: Actor = { kind: "agent", agentId: "a1", name: "Agent" };
@@ -18,7 +18,7 @@ let clock: Date;
 const sockets: net.Socket[] = [];
 
 beforeEach(async () => {
-  dir = await fs.mkdtemp(path.join(os.tmpdir(), "taskview-server-"));
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), "omatask-server-"));
   socketPath = path.join(dir, "run", "s.sock");
   store = createBoardStore({ file: path.join(dir, "board.json") });
   await store.load();
@@ -39,12 +39,12 @@ afterEach(async () => {
 });
 
 /** A client that hands out the messages it gets one by one. */
-async function connect() {
-  const socket = net.connect(socketPath);
+async function connect(at = socketPath) {
+  const socket = net.connect(at);
   sockets.push(socket);
   const messages: any[] = [];
   const waiting: ((message: any) => void)[] = [];
-  createInterface({ input: socket }).on("line", (line) => {
+  readLines(socket, (line) => {
     const message = JSON.parse(line);
     const next = waiting.shift();
     if (next) next(message);
@@ -62,6 +62,19 @@ it("is private to the user, and refuses a second server", async () => {
   expect((await fs.stat(path.dirname(socketPath))).mode & 0o777).toBe(0o700);
   const options = { socketPath, store, commands: [], info: { version: "0", dataDir: dir, import: null } };
   await expect(startServer(options)).rejects.toThrow(/Another process/);
+});
+
+it("preserves regular files and symlinks at a configured socket path", async () => {
+  const file = path.join(dir, "keep.txt");
+  const link = path.join(dir, "link.sock");
+  await fs.writeFile(file, "keep me");
+  await fs.symlink(file, link);
+  const options = { store, commands: [], info: { version: "0", dataDir: dir, import: null } };
+  for (const occupiedPath of [file, link]) {
+    await expect(startServer({ ...options, socketPath: occupiedPath })).rejects.toThrow(/Refusing to replace/);
+  }
+  expect(await fs.readFile(file, "utf8")).toBe("keep me");
+  expect(await fs.readlink(link)).toBe(file);
 });
 
 it("answers requests and names what is wrong with them", async () => {
@@ -155,6 +168,59 @@ it("gives a slow reader the latest board and everything that changed", async () 
   expect(messages).toEqual([]);
 });
 
+it("leaves requests waiting while their client does not read the answers", async () => {
+  for (let index = 0; index < 20; index += 1) {
+    await store.apply({ type: "note.create", body: "x".repeat(50_000) }, agent);
+  }
+  const boards = vi.spyOn(store, "snapshotText");
+  const slow = await connect();
+  slow.socket.pause();
+  const ids = Array.from({ length: 40 }, (_, id) => id);
+  for (const id of ids) slow.send({ id, method: "board.get" });
+  await vi.waitFor(() => expect(boards).toHaveBeenCalled());
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(boards.mock.calls.length).toBeLessThanOrEqual(MAX_ANSWERING);
+
+  // Others are served meanwhile, and the slow one gets every answer once it reads.
+  const other = await connect();
+  other.send({ id: 1, method: "hello" });
+  expect((await other.next()).id).toBe(1);
+  slow.socket.resume();
+  const answered: number[] = [];
+  for (const _ of ids) answered.push((await slow.next()).id);
+  expect(answered.sort((a, b) => a - b)).toEqual(ids);
+});
+
+it("does not start the waiting requests of a client that is gone", async () => {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const applied = vi.spyOn(store, "apply").mockImplementation(async () => {
+    await gate;
+    return { board: store.snapshot(), taskIds: [] };
+  });
+  const { socket, send } = await connect();
+  for (let id = 0; id < MAX_ANSWERING * 3; id += 1) {
+    send({ id, method: "apply", params: { op: create(`${id}`) } });
+  }
+  await vi.waitFor(() => expect(applied).toHaveBeenCalledTimes(MAX_ANSWERING));
+  const closed = new Promise((resolve) => socket.once("close", resolve));
+  socket.destroy();
+  await closed;
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(applied).toHaveBeenCalledTimes(MAX_ANSWERING);
+});
+
+it("answers many requests in one piece from a client that then closes its side", async () => {
+  const { socket, next } = await connect();
+  const count = MAX_ANSWERING * 3;
+  const good = Array.from({ length: count }, (_, id) => JSON.stringify({ id, method: "hello" }));
+  socket.end(`${good.join("\n")}\n${"not json\n".repeat(2000)}`);
+  let answered = 0;
+  for (let index = 0; index < count + 2000; index += 1) if ((await next()).id !== null) answered += 1;
+  expect(answered).toBe(count);
+});
+
 it("sends a summary only when its numbers change", async () => {
   const due = (dueDate: string) => ({ type: "task.create", fields: { title: "Due", dueDate } }) as const;
   await store.apply(due("2026-12-23"), agent);
@@ -182,15 +248,12 @@ it("sends new counts when the day changes, without any edit", async () => {
   });
   try {
     await store.apply({ type: "task.create", fields: { title: "A", dueDate: "2026-12-24" } }, agent);
-    const socket = net.connect(path.join(dir, "day.sock"));
-    sockets.push(socket);
-    const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
-    const summary = async () => JSON.parse((await lines.next()).value!).data;
-    socket.write('{"id":1,"method":"subscribe","params":{"topics":["summary"]}}\n');
-    await lines.next();
-    expect(await summary()).toMatchObject({ dueToday: 1, overdue: 0 });
+    const { send, next } = await connect(path.join(dir, "day.sock"));
+    send({ id: 1, method: "subscribe", params: { topics: ["summary"] } });
+    await next();
+    expect((await next()).data).toMatchObject({ dueToday: 1, overdue: 0 });
     clock = new Date(2026, 11, 25, 0, 1);
-    expect(await summary()).toMatchObject({ dueToday: 0, overdue: 1 });
+    expect((await next()).data).toMatchObject({ dueToday: 0, overdue: 1 });
   } finally {
     await other.close();
   }

@@ -1,0 +1,13 @@
+[Unit]
+Description=OmaTask board
+Documentation=file:%h/.local/lib/omatask/API.md
+
+[Service]
+ExecStart=/usr/bin/node %h/.local/lib/omatask/omatask-service.mjs
+Restart=on-failure
+RestartSec=2
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

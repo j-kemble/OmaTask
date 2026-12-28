@@ -7,7 +7,7 @@ import "SummaryModel.js" as SummaryModel
 
 BarWidget {
   id: root
-  moduleName: "taskview.bar"
+  moduleName: "omatask.bar"
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
@@ -28,9 +28,9 @@ BarWidget {
     root.popupOpen = false
     if (!root.bar) return
     if (arg === "new")
-      root.bar.run("PATH=\"$HOME/.local/bin:$PATH\" taskview-app new")
+      root.bar.run("PATH=\"$HOME/.local/bin:$PATH\" omatask-app new")
     else
-      root.bar.run("PATH=\"$HOME/.local/bin:$PATH\" taskview-app toggle")
+      root.bar.run("PATH=\"$HOME/.local/bin:$PATH\" omatask-app toggle")
   }
 
   function handleSummaryLine(line) {
@@ -85,7 +85,7 @@ BarWidget {
 
   Process {
     id: watchProc
-    command: ["sh", "-c", "PATH=\"$HOME/.local/bin:$PATH\" exec taskview-cli watch --summary"]
+    command: ["sh", "-c", "PATH=\"$HOME/.local/bin:$PATH\" exec omatask watch --summary"]
     running: true
     stdout: SplitParser {
       onRead: function(line) {

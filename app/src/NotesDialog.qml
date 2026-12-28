@@ -18,19 +18,35 @@ Dialog {
     property string selectedNoteId: ""
     property bool listHidden: false
     property bool confirmingDelete: false
+    // The note in the editors. It is not always `currentNote`, which changes first.
     property string loadedNoteId: ""
-    property string titleBase: ""
-    property string bodyBase: ""
+    property string loadedKey: ""
     property bool programmaticSet: false
+    // For each editor: the saved text it started from, the text that was put into it, and how the
+    // editor gave that back. Some characters come back changed, and that is not an edit.
+    property var bases: ({ title: "", body: "" })
+    property var given: ({ title: "", body: "" })
+    property var shown: ({ title: "", body: "" })
+
+    readonly property string saveError: {
+        const _count = backend.unsavedCount
+        return backend.draft("note", loadedNoteId, "title").error
+            || backend.draft("note", loadedNoteId, "body").error || ""
+    }
 
     readonly property var orderedNotes: backend.notes.slice().reverse()
     readonly property var currentNote: {
         const _rev = backend.revision
+        return findNote()
+    }
+
+    function findNote() {
         if (selectedNoteId !== "") {
-            const n = backend.noteById(selectedNoteId)
-            if (n && n.id) return n
+            const selected = backend.noteById(selectedNoteId)
+            if (selected && selected.id) return selected
         }
-        return orderedNotes.length > 0 ? orderedNotes[0] : null
+        const notes = backend.notes
+        return notes.length > 0 ? notes[notes.length - 1] : null
     }
 
     Connections {
@@ -45,55 +61,78 @@ Dialog {
             if (dlg.opened)
                 dlg.syncEditors(false)
         }
+        function onDraftSaved(kind, id, field, saved) {
+            if (kind === "note" && id === dlg.loadedNoteId)
+                dlg.bases[field] = saved
+        }
+        function onDraftDiscarded(kind, id, field) {
+            if (kind === "note" && id === dlg.loadedNoteId)
+                dlg.loadField(field)
+        }
+    }
+
+    function editorOf(field) {
+        return field === "title" ? noteTitleField : noteBodyArea
+    }
+
+    // Shows the draft of a field when there is one, and else what is saved.
+    function loadField(field) {
+        const draft = backend.draft("note", loadedNoteId, field)
+        const drafted = draft.text !== undefined
+        const editor = editorOf(field)
+        bases[field] = drafted ? draft.base : (backend.noteById(loadedNoteId)[field] || "")
+        given[field] = drafted ? draft.text : bases[field]
+        programmaticSet = true
+        editor.text = given[field]
+        programmaticSet = false
+        shown[field] = editor.text
+    }
+
+    // Each keystroke goes to the backend, so nothing typed depends on this dialog or on a save.
+    function edited(field) {
+        if (programmaticSet || loadedNoteId === "")
+            return
+        const text = editorOf(field).text
+        backend.stashDraft("note", loadedNoteId, field, text === shown[field] ? given[field] : text, bases[field])
+        autosaveTimer.restart()
     }
 
     function syncEditors(force) {
-        var note = currentNote
+        // Not `currentNote`: a handler can run before that follows a new board.
+        const note = findNote()
         if (!note || !note.id) {
             loadedNoteId = ""
+            loadedKey = ""
             return
         }
-        if (force || loadedNoteId !== note.id) {
-            programmaticSet = true
+        const key = backend.itemKey("note", note.id)
+        if (force || loadedKey !== key) {
+            flushNoteSave()
+            loadedKey = key
             loadedNoteId = note.id
             selectedNoteId = note.id
-            titleBase = note.title || ""
-            bodyBase = note.body || ""
-            noteTitleField.text = titleBase
-            noteBodyArea.text = bodyBase
             confirmingDelete = false
-            programmaticSet = false
-        } else {
-            // Update editor only if user isn't actively editing different text.
-            if (noteTitleField.text === titleBase && (note.title || "") !== titleBase) {
-                programmaticSet = true
-                titleBase = note.title || ""
-                noteTitleField.text = titleBase
-                programmaticSet = false
-            }
-            if (noteBodyArea.text === bodyBase && (note.body || "") !== bodyBase) {
-                programmaticSet = true
-                bodyBase = note.body || ""
-                noteBodyArea.text = bodyBase
-                programmaticSet = false
-            }
+            loadField("title")
+            loadField("body")
+            return
+        }
+        // Without a draft, the editor has the text it was given, and follows the board.
+        for (const field of ["title", "body"]) {
+            if (backend.draft("note", loadedNoteId, field).text === undefined && (note[field] || "") !== bases[field])
+                loadField(field)
         }
     }
 
+    // Saves what was typed in the loaded note. It stays a draft until the service has it.
     function flushNoteSave() {
-        if (!currentNote || !currentNote.id || !backend.connected)
+        autosaveTimer.stop()
+        // The backend asks what to do with text for a note that someone deleted.
+        if (loadedNoteId === "" || !backend.noteById(loadedNoteId).id)
             return
-        if (noteTitleField.text !== titleBase) {
-            const oldT = titleBase
-            const newT = noteTitleField.text
-            titleBase = newT
-            backend.updateNote(currentNote.id, newT, null, { title: oldT })
-        }
-        if (noteBodyArea.text !== bodyBase) {
-            const oldB = bodyBase
-            const newB = noteBodyArea.text
-            bodyBase = newB
-            backend.updateNote(currentNote.id, null, newB, { body: oldB })
+        for (const field of ["title", "body"]) {
+            const draft = backend.draft("note", loadedNoteId, field)
+            if (draft.text !== undefined)
+                backend.saveDraft("note", loadedNoteId, field, draft.text, draft.base)
         }
     }
 
@@ -105,10 +144,7 @@ Dialog {
     }
 
     onOpened: syncEditors(true)
-    onAboutToHide: {
-        autosaveTimer.stop()
-        flushNoteSave()
-    }
+    onAboutToHide: flushNoteSave()
 
     background: Rectangle {
         color: theme.background
@@ -222,8 +258,10 @@ Dialog {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
+                                // This row can be gone after the save: that may show a new board.
+                                const id = nRow.modelData.id
                                 dlg.flushNoteSave()
-                                dlg.selectedNoteId = nRow.modelData.id
+                                dlg.selectedNoteId = id
                                 dlg.syncEditors(true)
                             }
                         }
@@ -251,13 +289,15 @@ Dialog {
 
                     TextField {
                         id: noteTitleField
+                        objectName: "noteTitle"
                         Layout.fillWidth: true
                         placeholderText: qsTr("Title")
                         font.pixelSize: 18
                         font.bold: true
                         maximumLength: 200
-                        enabled: backend.connected
-                        onTextChanged: if (!dlg.programmaticSet) autosaveTimer.restart()
+                        // Not disabled: text that is not saved can still be selected and copied.
+                        readOnly: !backend.connected
+                        onTextChanged: dlg.edited("title")
                     }
 
                     ScrollView {
@@ -265,10 +305,35 @@ Dialog {
                         Layout.fillHeight: true
                         TextArea {
                             id: noteBodyArea
+                            objectName: "noteBody"
                             wrapMode: TextArea.Wrap
+                            textFormat: TextEdit.PlainText
                             placeholderText: qsTr("Write a note")
+                            readOnly: !backend.connected
+                            onTextChanged: dlg.edited("body")
+                        }
+                    }
+
+                    RowLayout {
+                        visible: dlg.saveError !== ""
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        SafeLabel {
+                            objectName: "noteSaveError"
+                            Layout.fillWidth: true
+                            text: qsTr("Not saved: %1").arg(dlg.saveError)
+                            color: theme.colors.red
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                        }
+                        Button {
+                            text: qsTr("Retry")
+                            flat: true
                             enabled: backend.connected
-                            onTextChanged: if (!dlg.programmaticSet) autosaveTimer.restart()
+                            focusPolicy: Qt.NoFocus
+                            Material.roundedScale: theme.radius
+                            onClicked: dlg.flushNoteSave()
                         }
                     }
 
@@ -278,7 +343,7 @@ Dialog {
                         Layout.fillWidth: true
                         spacing: 8
 
-                        Button {
+                        SafeButton {
                             text: dlg.currentNote ? (dlg.currentNote.id || "") : ""
                             flat: true
                             focusPolicy: Qt.NoFocus
@@ -317,12 +382,10 @@ Dialog {
                             focusPolicy: Qt.NoFocus
                             Material.roundedScale: theme.radius
                             onClicked: {
-                                if (dlg.currentNote) {
-                                    const id = dlg.currentNote.id
-                                    dlg.confirmingDelete = false
-                                    dlg.selectedNoteId = ""
-                                    backend.deleteNote(id)
-                                }
+                                // It stays open until it is gone. A refused deletion loses nothing.
+                                autosaveTimer.stop()
+                                dlg.confirmingDelete = false
+                                backend.deleteNote(dlg.loadedNoteId)
                             }
                         }
                         Button {

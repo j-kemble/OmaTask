@@ -17,7 +17,7 @@ let file: string;
 let ids = 0;
 
 beforeEach(async () => {
-  dir = await fs.mkdtemp(path.join(os.tmpdir(), "taskview-safety-"));
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), "omatask-safety-"));
   file = path.join(dir, "board.json");
 });
 afterEach(() => fs.rm(dir, { recursive: true, force: true }));
@@ -52,7 +52,7 @@ it("moves within the current column when none is given", () => {
 
 it("allows one owner per board file and recovers from a dead one", async () => {
   const first = await acquireLock(file);
-  await expect(acquireLock(file, 0)).rejects.toThrow(/Another Task View/);
+  await expect(acquireLock(file, 0)).rejects.toThrow(/Another OmaTask/);
   const waiting = acquireLock(file, 2000);
   first.release();
   (await waiting).release();

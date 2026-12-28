@@ -10,7 +10,7 @@ const src = fs
 const ctx = vm.createContext({});
 vm.runInContext(src, ctx);
 
-// Parses wrapped summary events from `taskview-cli watch --summary`.
+// Parses wrapped summary events from `omatask watch --summary`.
 const wrapped = ctx.parseSummaryLine(
   JSON.stringify({
     event: "summary",

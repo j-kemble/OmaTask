@@ -18,7 +18,7 @@ let file: string;
 let ids = 0;
 
 beforeEach(async () => {
-  dir = await fs.mkdtemp(path.join(os.tmpdir(), "taskview-regressions-"));
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), "omatask-regressions-"));
   file = path.join(dir, "board.json");
 });
 afterEach(async () => {
@@ -45,7 +45,7 @@ it("gives a killed owner's lock to exactly one of many contenders", async () => 
     db.exec("BEGIN EXCLUSIVE"); console.log("held"); setInterval(() => {}, 1000);`;
   const owner = spawn(process.execPath, ["-e", script, `${file}.lock`]);
   await once(owner.stdout, "data");
-  await expect(acquireLock(file, 0)).rejects.toThrow(/Another Task View/);
+  await expect(acquireLock(file, 0)).rejects.toThrow(/Another OmaTask/);
   owner.kill("SIGKILL");
   await once(owner, "exit");
   const results = await Promise.allSettled(Array.from({ length: 20 }, () => acquireLock(file, 0)));

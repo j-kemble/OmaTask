@@ -13,7 +13,7 @@ let data: string;
 let source: string;
 
 beforeEach(async () => {
-  home = await fs.mkdtemp(path.join(os.tmpdir(), "taskview-import-"));
+  home = await fs.mkdtemp(path.join(os.tmpdir(), "omatask-import-"));
   data = path.join(home, "data");
   source = path.join(home, "paseo", "plugin-data", "taskview", "board.json");
   await fs.mkdir(path.dirname(source), { recursive: true });

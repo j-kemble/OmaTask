@@ -1,3 +1,0 @@
-#!/bin/sh
-# The command as built in this folder.
-exec /usr/bin/node "$(dirname -- "$(readlink -f -- "$0")")/../dist/taskview.mjs" "$@"

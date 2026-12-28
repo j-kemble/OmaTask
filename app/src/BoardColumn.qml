@@ -144,19 +144,23 @@ Rectangle {
                 TextField {
                     id: quickField
                     Layout.fillWidth: true
+                    objectName: "inlineAdd_" + colRoot.column.id
                     placeholderText: qsTr("Task title")
                     maximumLength: 300
-                    onAccepted: {
-                        if (text.trim() !== "") {
-                            backend.createTask(text.trim(), colRoot.column.id, "", "none",
-                                               hostWindow.filterProjectId, "", [], "top")
-                            text = ""
-                        }
-                    }
-                    Keys.onEscapePressed: {
-                        text = ""
-                        colRoot.requestCancelAdd()
-                    }
+                    // Kept by the window: a new board can replace this column.
+                    text: hostWindow.addingText
+                    onTextChanged: hostWindow.addingText = text
+                    onAccepted: hostWindow.submitAdding(colRoot.column.id)
+                    Keys.onEscapePressed: colRoot.requestCancelAdd()
+                }
+
+                SafeLabel {
+                    visible: hostWindow.addingError !== ""
+                    Layout.fillWidth: true
+                    text: qsTr("Not saved: %1").arg(hostWindow.addingError)
+                    color: theme.colors.red
+                    font.pixelSize: 11
+                    wrapMode: Text.Wrap
                 }
 
                 RowLayout {
@@ -168,18 +172,13 @@ Rectangle {
                         flat: true
                         focusPolicy: Qt.NoFocus
                         Material.roundedScale: theme.radius
-                        onClicked: {
-                            quickField.text = ""
-                            colRoot.requestCancelAdd()
-                        }
+                        onClicked: colRoot.requestCancelAdd()
                     }
                     AccentButton {
                         text: qsTr("Add")
-                        enabled: backend.connected && quickField.text.trim() !== ""
+                        enabled: backend.connected && !hostWindow.adding && quickField.text.trim() !== ""
                         onClicked: {
-                            backend.createTask(quickField.text.trim(), colRoot.column.id, "", "none",
-                                               hostWindow.filterProjectId, "", [], "top")
-                            quickField.text = ""
+                            hostWindow.submitAdding(colRoot.column.id)
                             quickField.forceActiveFocus()
                         }
                     }
@@ -187,10 +186,8 @@ Rectangle {
             }
 
             onVisibleChanged: {
-                if (visible) {
-                    quickField.text = ""
-                    Qt.callLater(function() { quickField.forceActiveFocus() })
-                }
+                if (visible)
+                    Qt.callLater(function() { if (quickField) quickField.forceActiveFocus() })
             }
         }
 

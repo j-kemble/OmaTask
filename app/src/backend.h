@@ -3,6 +3,7 @@
 #include <QColor>
 #include <QJsonObject>
 #include <QObject>
+#include <QSet>
 #include <QStringList>
 #include <QTimer>
 #include <optional>
@@ -18,22 +19,23 @@ class Backend : public QObject {
     Q_PROPERTY(bool loaded READ loaded NOTIFY boardChanged)
     Q_PROPERTY(QString serviceError READ serviceError NOTIFY connectionChanged)
     Q_PROPERTY(QString socketPath READ socketPath NOTIFY socketPathChanged)
-    Q_PROPERTY(QString boardId READ boardId NOTIFY boardChanged)
     Q_PROPERTY(int revision READ revision NOTIFY boardChanged)
     Q_PROPERTY(QString notice READ notice NOTIFY boardChanged)
     Q_PROPERTY(QVariantList columns READ columns NOTIFY boardChanged)
-    Q_PROPERTY(QVariantList tasks READ tasks NOTIFY boardChanged)
     Q_PROPERTY(QVariantList priorities READ priorities NOTIFY boardChanged)
     Q_PROPERTY(QVariantList projects READ projects NOTIFY boardChanged)
     Q_PROPERTY(QVariantList notes READ notes NOTIFY boardChanged)
     Q_PROPERTY(int openCount READ openCount NOTIFY boardChanged)
-    Q_PROPERTY(int archivedCount READ archivedCount NOTIFY boardChanged)
     Q_PROPERTY(QStringList allLabels READ allLabels NOTIFY boardChanged)
     Q_PROPERTY(QVariantList knownActors READ knownActors NOTIFY boardChanged)
     Q_PROPERTY(QStringList highlightedIds READ highlightedIds NOTIFY highlightedChanged)
     Q_PROPERTY(QString toastMessage READ toastMessage NOTIFY toastChanged)
     Q_PROPERTY(bool toastIsError READ toastIsError NOTIFY toastChanged)
+    // The first edit that cannot be saved because someone else changed or deleted its item:
+    // {kind, id, field, localValue, remoteValue, missing, message}. Empty when there is none.
     Q_PROPERTY(QVariantMap conflict READ conflict NOTIFY conflictChanged)
+    // Texts that were typed and are not on the board, see `stashDraft`.
+    Q_PROPERTY(int unsavedCount READ unsavedCount NOTIFY draftsChanged)
     Q_PROPERTY(QStringList tones READ tones CONSTANT)
 
 public:
@@ -55,13 +57,13 @@ public:
     QVariantList projects() const { return m_projects; }
     QVariantList notes() const { return m_notes; }
     int openCount() const { return m_openCount; }
-    int archivedCount() const { return m_archivedCount; }
     QStringList allLabels() const { return m_allLabels; }
     QVariantList knownActors() const { return m_knownActors; }
     QStringList highlightedIds() const { return m_highlightedIds; }
     QString toastMessage() const { return m_toastMessage; }
     bool toastIsError() const { return m_toastIsError; }
     QVariantMap conflict() const { return m_conflict; }
+    int unsavedCount() const { return m_drafts.size(); }
     QStringList tones() const;
 
     // Test / offline loader helper.
@@ -89,7 +91,6 @@ public:
     Q_INVOKABLE QVariantList blocksForTask(const QString &taskId) const;
     Q_INVOKABLE QVariantList blockerCandidatesForTask(const QString &taskId) const;
     Q_INVOKABLE bool canToggleDone(const QString &taskId) const;
-    Q_INVOKABLE bool isHighlighted(const QString &id) const;
     Q_INVOKABLE QColor toneColor(const QString &tone, bool light, const QVariantMap &themeColors) const;
     Q_INVOKABLE QString formatDueDate(const QString &dueDate) const;
     Q_INVOKABLE int dueDateUrgency(const QString &dueDate) const; // 0=normal, 1=today, 2=overdue
@@ -101,13 +102,37 @@ public:
     Q_INVOKABLE QString addDaysToToday(int days) const;
     Q_INVOKABLE void copyToClipboard(const QString &text);
 
+    // Drafts: typed text that the board does not have yet. They live here and not in the editors,
+    // so that they survive a closed panel, another task or note, and a save that fails.
+    //
+    // `kind` is "task" or "note". `field` is "title", "description" or "body", or "comment" for a
+    // new comment. `base` is the saved text the edit started from; it matters only for a new draft.
+
+    // Remembers what is in an editor without saving it. Text equal to its base is forgotten.
+    Q_INVOKABLE void stashDraft(const QString &kind, const QString &id, const QString &field,
+                                const QString &text, const QString &base);
+    // Saves the text. It stays a draft until the service has it, and is sent again after a
+    // reconnect. Edits made while a save is under way follow it.
+    Q_INVOKABLE void saveDraft(const QString &kind, const QString &id, const QString &field,
+                               const QString &text, const QString &base);
+    Q_INVOKABLE void discardDraft(const QString &kind, const QString &id, const QString &field);
+    // Tells a task or note apart from another one that has its ID on a replaced board. Editors load
+    // their text again when it changes.
+    Q_INVOKABLE QString itemKey(const QString &kind, const QString &id) const;
+    // {text, base, error, saving}, or empty when there is no draft.
+    Q_INVOKABLE QVariantMap draft(const QString &kind, const QString &id, const QString &field) const;
+    // Sends the comment drafted for a task. A failed one becomes a draft again, and is not sent
+    // again by itself: a comment has no earlier text that would show it was already there.
+    Q_INVOKABLE void sendComment(const QString &taskId);
+
     // Mutations (all map 1:1 to API.md `apply` operations).
-    Q_INVOKABLE void createTask(const QString &title, const QString &columnId = {},
-                                const QString &description = {}, const QString &priority = {},
-                                const QString &projectId = {}, const QString &dueDate = {},
-                                const QStringList &labels = {}, const QVariant &placement = "bottom");
-    Q_INVOKABLE void updateTaskFields(const QString &taskId, const QVariantMap &fields,
-                                      const QVariantMap &expect = {});
+
+    // Returns a token for `taskCreateFinished`, or 0 when there is no title.
+    Q_INVOKABLE int createTask(const QString &title, const QString &columnId = {},
+                               const QString &description = {}, const QString &priority = {},
+                               const QString &projectId = {}, const QString &dueDate = {},
+                               const QStringList &labels = {}, const QVariant &placement = "bottom");
+    Q_INVOKABLE void updateTaskFields(const QString &taskId, const QVariantMap &fields);
     Q_INVOKABLE void updateTaskLabels(const QString &taskId, const QStringList &addLabels,
                                       const QStringList &removeLabels);
     Q_INVOKABLE void updateTaskBlockers(const QString &taskId, const QStringList &addBlockers,
@@ -118,7 +143,6 @@ public:
     Q_INVOKABLE void restoreTasks(const QStringList &taskIds);
     Q_INVOKABLE void deleteTasks(const QStringList &taskIds);
 
-    Q_INVOKABLE void addComment(const QString &taskId, const QString &body);
     Q_INVOKABLE void deleteComment(const QString &taskId, const QString &commentId);
 
     Q_INVOKABLE void addChecklistItem(const QString &taskId, const QString &text);
@@ -143,13 +167,13 @@ public:
     Q_INVOKABLE void deleteProject(const QString &projectId);
 
     Q_INVOKABLE void createNote(const QString &title = {}, const QString &body = {});
-    Q_INVOKABLE void updateNote(const QString &noteId, const QVariant &title, const QVariant &body,
-                                const QVariantMap &expect = {});
     Q_INVOKABLE void deleteNote(const QString &noteId);
 
     Q_INVOKABLE void dismissNotice();
     Q_INVOKABLE void dismissToast();
+    // Drops the draft in conflict, and keeps what is saved.
     Q_INVOKABLE void clearConflict();
+    // Saves the draft in conflict over what is saved now.
     Q_INVOKABLE void resolveConflictKeepMine();
     Q_INVOKABLE void reconnect();
 
@@ -164,7 +188,13 @@ signals:
     void toastChanged();
     void conflictChanged();
     void noteCreated(const QString &noteId);
-    void taskCreated(const QString &taskId);
+    // Always after `createTask` has returned its token.
+    void taskCreateFinished(int token, bool ok, const QString &message);
+    void draftsChanged();
+    void draftSaved(const QString &kind, const QString &id, const QString &field, const QString &saved);
+    void draftFailed(const QString &kind, const QString &id, const QString &field);
+    // The user kept the saved version in a conflict.
+    void draftDiscarded(const QString &kind, const QString &id, const QString &field);
     void showWindowRequested();
     void toggleWindowRequested();
     void quickAddRequested();
@@ -188,6 +218,43 @@ private:
     QString findColumnId(const QString &idOrFormer) const;
     QString findPriorityId(const QString &idOrFormer) const;
     void applyOptimisticMove(const QString &taskId, const QString &columnId, const QJsonValue &placement);
+    void applyDelete(const QJsonObject &op, const QStringList &ids);
+
+    struct Draft {
+        int number = 0;
+        QString kind, id, field;
+        // With the ID, these name the task or note. Another board, or one restored from a copy, can
+        // use the same ID for something else, which must never get this text.
+        QString boardId, createdAt;
+        QString text; // in the editor
+        QString base; // the saved text that the edit started from
+        std::optional<QString> wanted; // the user asked to save this
+        QString sent;
+        QString error;
+        int attempt = 0; // the save under way, 0 for none
+        bool offline = false;
+        bool refused = false;
+        bool conflict = false;
+    };
+    // The draft for the task or note that has this ID now. The pointers to drafts are good until a
+    // signal is emitted or a request is made; the number of a draft stays good.
+    Draft *currentDraft(const QString &kind, const QString &id, const QString &field);
+    int currentDraftIndex(const QString &kind, const QString &id, const QString &field) const;
+    Draft *findDraft(int number);
+    Draft *addDraft(const QString &kind, const QString &id, const QString &field, const QString &text,
+                    const QString &base);
+    void removeDraft(int number);
+    void sendDraft(int number);
+    void finishDraft(int number, int attempt, bool ok, int revision, const QString &code,
+                     const QString &message);
+    void draftIsSaved(int number, const QString &saved);
+    void judgeRefusal(int number);
+    void settleDrafts();
+    void updateConflict();
+    QString createdAt(const QString &kind, const QString &id) const;
+    std::optional<QString> savedText(const Draft &draft) const;
+    void patchSavedText(const QString &kind, const QString &id, const QString &field, const QString &text,
+                        int revision);
 
     ServiceClient m_client;
     bool m_connected = false;
@@ -196,7 +263,6 @@ private:
     QString m_boardId;
     int m_revision = -1;
     QString m_sessionId;
-    int m_sessionLoadedRevision = 0;
     QString m_notice;
 
     QVariantList m_columns;
@@ -205,9 +271,11 @@ private:
     QVariantList m_priorities;
     QVariantList m_projects;
     QVariantList m_notes;
+    QHash<QString, QVariantMap> m_tasksById;
+    QHash<QString, QVariantList> m_activeTasksByColumn;
+    QVariantList m_archivedTasks;
 
     int m_openCount = 0;
-    int m_archivedCount = 0;
     QStringList m_allLabels;
     QVariantList m_knownActors;
 
@@ -218,5 +286,11 @@ private:
     bool m_toastIsError = false;
     QTimer m_toastTimer;
 
+    QList<Draft> m_drafts;
+    int m_lastDraft = 0;
+    int m_conflictDraft = 0;
+    int m_lastAttempt = 0;
+    int m_lastCreate = 0;
+    QSet<QString> m_deleting; // tasks and notes this user is deleting now
     QVariantMap m_conflict;
 };

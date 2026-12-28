@@ -1,4 +1,4 @@
-# Task View: contract between the service, the CLI and the app
+# OmaTask: contract between the service, the CLI and the app
 
 Status: protocol 1. Change this file in the same commit as any change it describes.
 
@@ -10,9 +10,9 @@ Two agents share this working tree. Edit only your own folders, and commit with 
 | Path | Owner | What |
 |---|---|---|
 | `API.md` | both | This file (`docs/CONTRACT.md` links here). Add to the log at the end when you change it. |
-| `service/` | Claude Code | Service (Node, TypeScript) and the `taskview-cli` command |
-| `skills/taskview-app/` | Claude Code | The skill that teaches agents the command |
-| `app/` | Antigravity | Qt Quick app, binary `taskview-app` |
+| `service/` | Claude Code | Service (Node, TypeScript) and the `omatask` command |
+| `skills/omatask/` | Claude Code | The skill that teaches agents the command |
+| `app/` | Antigravity | Qt Quick app, binary `omatask-app` |
 | `widget/` | Antigravity | Thin Omarchy bar widget |
 | `tests/e2e/`, `bin/test-e2e` | Claude Code | The real app against the real service |
 | `bin/install`, `bin/uninstall` | Claude Code | Run `service/install`, then `app/install`, and the reverse |
@@ -20,21 +20,22 @@ Two agents share this working tree. Edit only your own folders, and commit with 
 
 ## Processes and files
 
-- **Service**: systemd user unit `taskview.service`. The only process that writes the board.
-- **Data**: `$XDG_DATA_HOME/taskview/board.json` (default `~/.local/share/taskview`). Private to
+- **Service**: systemd user unit `omatask.service`. The only process that writes the board.
+- **Data**: `$XDG_DATA_HOME/omatask/board.json` (default `~/.local/share/omatask`). Private to
   the service: nobody else reads or writes it.
-- **Programs**: `service/install` copies them to `~/.local/lib/taskview`. The command is
-  `taskview-cli` and the skill `taskview-app`. The Paseo plugin called Task View is separate software:
+- **Programs**: `service/install` copies them to `~/.local/lib/omatask`. The command is
+  `omatask` and the skill `omatask`. The Paseo plugin called Task View is separate software:
   its `taskview` command and `taskview` skill are never touched or used.
-- **Socket**: `$XDG_RUNTIME_DIR/taskview/taskview.sock`, folder mode 0700, socket mode 0600.
-- **Overrides**, honoured by the service, the CLI, the app and the widget: `TASKVIEW_SOCKET` (socket
-  path). Service only: `TASKVIEW_DATA_DIR`, and `TASKVIEW_IMPORT_FROM` (a board file, or empty for no
+- **Socket**: `$XDG_RUNTIME_DIR/omatask/omatask.sock`, folder mode 0700, socket mode 0600.
+  When `XDG_RUNTIME_DIR` is unset or relative, the runtime directory is `/run/user/<uid>`.
+- **Overrides**, honoured by the service, the CLI, the app and the widget: `OMATASK_SOCKET` (socket
+  path). Service only: `OMATASK_DATA_DIR`, and `OMATASK_IMPORT_FROM` (a board file, or empty for no
   import).
 - **Import**: on its first start with no board of its own, the service copies
   `${PASEO_HOME:-~/.paseo}/plugin-data/taskview/board.json` if it exists. It only reads that file. It
   records the import in `import.json` and never looks there again.
-- **Development**: `service/bin/dev [--reset]` builds and runs the service on `/tmp/taskview-dev-$UID/taskview.sock` with
-  sample data and prints the `TASKVIEW_SOCKET` to use. Never develop against the real socket.
+- **Development**: `service/bin/dev [--reset]` builds and runs the service on `/tmp/omatask-dev-$UID/omatask.sock` with
+  sample data and prints the `OMATASK_SOCKET` to use. Never develop against the real socket.
 
 ## Wire protocol
 
@@ -52,12 +53,18 @@ connection may be answered out of order; match on `id`. Ignore unknown fields an
 
 | Code | Meaning | Client should |
 |---|---|---|
-| `refused` | The board's rules said no, or a text is too long or a date not real. `message` is written for the user. | Show it, drop the change |
+| `refused` | The board's rules said no, or a text is too long or a date not real. `message` is written for the user. | Show it, drop the change, but keep text that the user typed |
 | `invalid` | Malformed request | Treat as a bug |
 | `unknown_method` | Newer client than service | Treat as a bug |
 | `internal` | Saving failed, for example a full disk | Show it, keep the user's text, allow retry |
 
 A request line may be up to 5 MB; a longer one closes the connection. A `board` line can reach 20 MB.
+
+Split the stream at `\n` only. JSON may hold U+2028 and U+2029 as they are, and some line readers, such as
+Node's `readline`, split there too.
+
+The service works on up to 8 requests of a connection at a time, and on none while its answers are not
+being read. The others wait, and are dropped if the connection closes before their turn.
 
 ### Methods
 
@@ -170,48 +177,58 @@ column. `index` is zero-based. `?` marks optional fields.
 | `notice.dismiss` | `text` (the notice shown) |
 
 `expect` refuses the change if the text is no longer what the editor started from. Use it when saving a
-title, description or note, and offer the user both versions when it is refused.
+title, description or note, and offer the user both versions when it is refused. A text that is too long
+is `refused` too, so compare the saved text with the one the edit started from: only if they differ is it
+a conflict.
 
 `fields.project` is `{id, name}` of a project in `board.projects`. `fields.assignee` is an Actor: the user,
 or an agent already seen on the board. The service fills in the current
 project name, and refuses a project that is not in the list. Project names and folders are unique.
 
-## CLI: `taskview-cli`
+## CLI: `omatask`
 
 Text for people and agents by default; `--json` prints data. `-` as a value reads standard input. Exit code 0, or 1 with the
-reason on stderr. `--as NAME` (or `TASKVIEW_AS`) signs changes; `--as user` signs as the user.
+reason on stderr. `--as NAME` (or `OMATASK_AS`) signs changes; `--as user` signs as the user.
+On a terminal, control characters in text from the board are not passed on. Output to a pipe or file is
+unchanged.
 
 ```
-taskview-cli list | get | create | update | move | comment | checklist | archive
-taskview-cli columns | priorities | projects        list, create, update, move (not projects), delete
-taskview-cli notes-read | notes-write
-taskview-cli board                                  the whole board as JSON
-taskview-cli watch [--summary]                      the live events, one JSON object per line
-taskview-cli status                                 is the service up, and where its data is
-taskview-cli open [T-12]                            shows the app, on that task
-taskview-cli help [command]
+omatask list | get | create | update | move | comment | checklist | archive
+omatask columns | priorities | projects        list, create, update, move (not projects), delete
+omatask notes-read | notes-write
+omatask board                                  the whole board as JSON
+omatask watch [--summary]                      the live events, one JSON object per line
+omatask status                                 is the service up, and where its data is
+omatask open [T-12]                            shows the app, on that task
+omatask help [command]
 ```
 
-## App: `taskview-app`
+## App: `omatask-app`
 
-One instance, coordinated over `$XDG_RUNTIME_DIR/taskview/app.sock` (override: `TASKVIEW_APP_SOCKET`).
+One instance, coordinated over `$XDG_RUNTIME_DIR/omatask/app.sock` (override: `OMATASK_APP_SOCKET`).
 A second start passes its request to the first.
 
 ```
-taskview-app                 show the window
-taskview-app toggle          show, or hide when focused. Bound to Super+Shift+K.
-taskview-app new             show with quick add open
-taskview-app task T-12       show with that task open
+omatask-app                 show the window
+omatask-app toggle          show, or hide when focused. Bound to Super+Shift+K.
+omatask-app new             show with quick add open
+omatask-app task T-12       show with that task open
 ```
 
 When the socket is missing or closes, show that the service is not running, keep the last board visible
 but read-only, and reconnect with a short backoff.
 
-## Bar widget: `taskview.bar`
+Typed text that is not on the board is a draft, kept by the app (in memory) until it is saved or the user
+drops it. Drafts of titles, descriptions and notes that could not be sent go out after a reconnect;
+comments and new tasks wait for the user. A draft belongs to one item on one board (`board.id`, the item's
+ID and its `createdAt`) and is never sent to another item with that ID. The window asks before it closes
+with drafts.
 
-Installed at `~/.config/omarchy/plugins/taskview.bar/`. Subscribes to `summary` via
-`taskview-cli watch --summary` (inheriting `TASKVIEW_SOCKET`), displays open/overdue counts with a
-quick status popup, and launches `taskview-app toggle` / `taskview-app new`.
+## Bar widget: `omatask.bar`
+
+Installed at `~/.config/omarchy/plugins/omatask.bar/`. Subscribes to `summary` via
+`omatask watch --summary` (inheriting `OMATASK_SOCKET`), displays open/overdue counts with a
+quick status popup, and launches `omatask-app toggle` / `omatask-app new`.
 
 ## Log
 
@@ -224,3 +241,5 @@ quick status popup, and launches `taskview-app toggle` / `taskview-app new`.
 - `app/`, `widget/`, `app/install`, and `app/uninstall` verified (17 Qt tests, widget unit tests, qmllint, `omarchy plugin validate`, and visual checks against `service/bin/dev`) and ready for `bin/install` (Antigravity).
 - Fixed Hyprland Lua `hl.dsp.focus` dispatch + offscreen guard in `app/src/main.cpp`, added dark `Overlay.modal` scrim and capped widths to all dialogs, and switched `app/install` and `app/uninstall` to write `bindings.lua` / `shell.json` in place without replacing permissions or symlinks (Antigravity).
 - `bin/test-e2e` drives the real app against the real service. It found, and the app now has fixed: a dropped card always went to the bottom, and a board change by someone else ended a drag (Claude Code, in `app/`).
+- Documented line splitting, waiting requests, drafts and conflicts, and terminal output. The wire format is unchanged. `app/install` and `app/uninstall` share `app/lib/config.sh`, which replaces a config file in one step (keeping its mode and symlink) and leaves `bindings.lua` alone when its markers are not one pair. CI is `.github/workflows/test.yml` (Claude Code).
+- Renamed project from Task View to OmaTask: CLI `omatask`, app `omatask-app`, service `omatask.service`, bar widget `omatask.bar`, skill `omatask`, data/socket paths under `omatask`, and `OMATASK_*` environment variables (Antigravity).

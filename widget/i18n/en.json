@@ -1,8 +1,8 @@
 {
-  "title": "Task View",
+  "title": "OmaTask",
   "status.offline": "Offline",
-  "offline.detail": "The Task View service is not running.",
-  "tooltip.offline": "Task View: service offline",
+  "offline.detail": "The OmaTask service is not running.",
+  "tooltip.offline": "OmaTask: service offline",
   "summary.open": {
     "one": "%1 open",
     "other": "%1 open"

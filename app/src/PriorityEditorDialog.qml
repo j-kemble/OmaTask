@@ -15,6 +15,10 @@ Dialog {
 
     property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     property string newTone: "accent"
+    // The priority whose deletion waits for a second click. It also leaves every task that has it.
+    property string confirmingId: ""
+
+    onOpened: confirmingId = ""
 
     background: Rectangle {
         color: theme.background
@@ -46,6 +50,7 @@ Dialog {
                 id: pRow
                 required property var modelData
                 required property int index
+                readonly property bool confirming: dlg.confirmingId === modelData.id
                 width: ListView.view.width
                 height: 40
                 radius: Math.min(6, theme.radius)
@@ -89,6 +94,7 @@ Dialog {
                     }
 
                     ToolButton {
+                        visible: !pRow.confirming
                         text: "↑"
                         enabled: backend.connected && pRow.index > 0
                         implicitWidth: 26
@@ -98,6 +104,7 @@ Dialog {
                         onClicked: backend.movePriority(pRow.modelData.id, pRow.index - 1)
                     }
                     ToolButton {
+                        visible: !pRow.confirming
                         text: "↓"
                         enabled: backend.connected && pRow.index < backend.priorities.length - 1
                         implicitWidth: 26
@@ -107,13 +114,35 @@ Dialog {
                         onClicked: backend.movePriority(pRow.modelData.id, pRow.index + 1)
                     }
                     ToolButton {
+                        visible: !pRow.confirming
                         text: "×"
                         enabled: backend.connected
                         implicitWidth: 26
                         implicitHeight: 26
                         padding: 0
                         focusPolicy: Qt.NoFocus
-                        onClicked: backend.deletePriority(pRow.modelData.id, "none")
+                        onClicked: dlg.confirmingId = pRow.modelData.id
+                    }
+                    Button {
+                        visible: pRow.confirming
+                        text: qsTr("Confirm delete")
+                        enabled: backend.connected
+                        implicitHeight: 34
+                        focusPolicy: Qt.NoFocus
+                        Material.roundedScale: theme.radius
+                        onClicked: {
+                            dlg.confirmingId = ""
+                            backend.deletePriority(pRow.modelData.id, "none")
+                        }
+                    }
+                    Button {
+                        visible: pRow.confirming
+                        text: qsTr("Cancel")
+                        flat: true
+                        implicitHeight: 34
+                        focusPolicy: Qt.NoFocus
+                        Material.roundedScale: theme.radius
+                        onClicked: dlg.confirmingId = ""
                     }
                 }
             }

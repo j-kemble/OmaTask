@@ -1,8 +1,8 @@
 {
-  "title": "Task View",
+  "title": "OmaTask",
   "status.offline": "Offline",
-  "offline.detail": "Task View-tjenesten kører ikke.",
-  "tooltip.offline": "Task View: tjenesten er offline",
+  "offline.detail": "OmaTask-tjenesten kører ikke.",
+  "tooltip.offline": "OmaTask: tjenesten er offline",
   "summary.open": {
     "one": "%1 åben",
     "other": "%1 åbne"

@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QJsonValue>
 #include <unistd.h>
+#include <utility>
 
 namespace {
 constexpr int kInitialReconnectMs = 500;
@@ -13,9 +14,9 @@ constexpr qsizetype kMaxLineBytes = 25 * 1024 * 1024;
 } // namespace
 
 ServiceClient::ServiceClient(QObject *parent)
-    : QObject(parent), m_socketPath(defaultSocketPath()) {
+    : QObject(parent), m_socketPath(defaultSocketPath()), m_reconnectDelayMs(kInitialReconnectMs) {
     m_reconnectTimer.setSingleShot(true);
-    m_reconnectTimer.setInterval(kInitialReconnectMs);
+    m_socket.setReadBufferSize(64 * 1024);
     connect(&m_reconnectTimer, &QTimer::timeout, this, &ServiceClient::connectSocket);
 
     connect(&m_socket, &QLocalSocket::connected, this, &ServiceClient::onConnected);
@@ -32,12 +33,12 @@ ServiceClient::~ServiceClient() {
 }
 
 QString ServiceClient::defaultSocketPath() {
-    if (const QString overridePath = qEnvironmentVariable("TASKVIEW_SOCKET").trimmed(); !overridePath.isEmpty())
-        return overridePath;
-    const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR").trimmed();
-    if (!runtimeDir.isEmpty())
-        return runtimeDir + "/taskview/taskview.sock";
-    return QString("/tmp/taskview-%1/taskview.sock").arg(static_cast<qulonglong>(::getuid()));
+    if (const QString overridePath = qEnvironmentVariable("OMATASK_SOCKET"); !overridePath.isEmpty())
+        return QDir::cleanPath(QDir::current().absoluteFilePath(overridePath));
+    const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    if (QDir::isAbsolutePath(runtimeDir))
+        return runtimeDir + "/omatask/omatask.sock";
+    return QString("/run/user/%1/omatask/omatask.sock").arg(static_cast<qulonglong>(::getuid()));
 }
 
 void ServiceClient::setSocketPath(const QString &path) {
@@ -51,7 +52,7 @@ void ServiceClient::setSocketPath(const QString &path) {
 
 void ServiceClient::start() {
     m_started = true;
-    m_reconnectTimer.setInterval(kInitialReconnectMs);
+    m_reconnectDelayMs = kInitialReconnectMs;
     connectSocket();
 }
 
@@ -71,7 +72,7 @@ void ServiceClient::reconnectNow() {
     if (!m_started)
         m_started = true;
     m_reconnectTimer.stop();
-    m_reconnectTimer.setInterval(kInitialReconnectMs);
+    m_reconnectDelayMs = kInitialReconnectMs;
     m_buffer.clear();
     m_socket.abort();
     connectSocket();
@@ -90,14 +91,14 @@ void ServiceClient::scheduleReconnect() {
     if (!m_started || m_destroying)
         return;
     if (!m_reconnectTimer.isActive()) {
-        m_reconnectTimer.start();
-        m_reconnectTimer.setInterval(std::min(m_reconnectTimer.interval() * 2, kMaxReconnectMs));
+        m_reconnectTimer.start(m_reconnectDelayMs);
+        m_reconnectDelayMs = std::min(m_reconnectDelayMs * 2, kMaxReconnectMs);
     }
 }
 
 void ServiceClient::onConnected() {
     m_reconnectTimer.stop();
-    m_reconnectTimer.setInterval(kInitialReconnectMs);
+    m_reconnectDelayMs = kInitialReconnectMs;
     m_connected = true;
     m_lastError.clear();
     emit connectionChanged(true, {});
@@ -122,8 +123,8 @@ void ServiceClient::onDisconnected() {
     const bool wasConnected = m_connected;
     m_connected = false;
     if (m_lastError.isEmpty())
-        m_lastError = tr("The Task View service is not running.");
-    handleDisconnect("disconnected", tr("Connection to the Task View service closed."), m_started && !m_destroying);
+        m_lastError = tr("The OmaTask service is not running.");
+    handleDisconnect("disconnected", tr("Connection to the OmaTask service closed."), m_started && !m_destroying);
     if (wasConnected || !m_destroying)
         emit connectionChanged(false, m_lastError);
     scheduleReconnect();
@@ -132,7 +133,7 @@ void ServiceClient::onDisconnected() {
 void ServiceClient::onSocketError(QLocalSocket::LocalSocketError) {
     const QString detail = m_socket.errorString();
     m_connected = false;
-    m_lastError = detail.isEmpty() ? tr("The Task View service is not running.") : detail;
+    m_lastError = detail.isEmpty() ? tr("The OmaTask service is not running.") : detail;
     handleDisconnect("disconnected", m_lastError, m_started && !m_destroying);
     emit connectionChanged(false, m_lastError);
     scheduleReconnect();
@@ -152,7 +153,7 @@ void ServiceClient::writeRequest(int id, const QString &method, const QJsonObjec
 int ServiceClient::sendRequest(const QString &method, const QJsonObject &params, ReplyCallback callback) {
     if (m_socket.state() != QLocalSocket::ConnectedState) {
         if (callback)
-            callback(false, {}, "disconnected", tr("The Task View service is not running."));
+            callback(false, {}, "disconnected", tr("The OmaTask service is not running."));
         return -1;
     }
     const int id = m_nextId++;
@@ -179,19 +180,25 @@ void ServiceClient::flushRetryQueue() {
 }
 
 void ServiceClient::onReadyRead() {
-    m_buffer.append(m_socket.readAll());
-    if (m_buffer.size() > kMaxLineBytes) {
-        m_lastError = tr("Received an oversized message from the service.");
-        m_socket.abort();
-        return;
-    }
-    qsizetype nl = m_buffer.indexOf('\n');
-    while (nl >= 0) {
-        const QByteArray line = m_buffer.left(nl).trimmed();
-        m_buffer.remove(0, nl + 1);
+    const QByteArray bytes = m_socket.readAll();
+    for (qsizetype start = 0; start < bytes.size();) {
+        const qsizetype newline = bytes.indexOf('\n', start);
+        const qsizetype end = newline < 0 ? bytes.size() : newline;
+        if (end - start > kMaxLineBytes - m_buffer.size()) {
+            m_lastError = tr("Received an oversized message from the service.");
+            m_socket.abort();
+            return;
+        }
+        m_buffer.append(bytes.constData() + start, end - start);
+        if (newline < 0)
+            return;
+        const QByteArray line = std::move(m_buffer);
+        m_buffer.clear();
         if (!line.isEmpty())
             handleLine(line);
-        nl = m_buffer.indexOf('\n');
+        if (m_socket.state() == QLocalSocket::UnconnectedState)
+            return;
+        start = end + 1;
     }
 }
 
@@ -208,8 +215,6 @@ void ServiceClient::handleLine(const QByteArray &line) {
         if (event == "board") {
             emit boardEvent(data.value("board").toObject(), data.value("session").toObject(),
                             data.value("change").toObject());
-        } else if (event == "summary") {
-            emit summaryEvent(data);
         }
         return;
     }

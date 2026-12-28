@@ -10,7 +10,7 @@ ApplicationWindow {
     minimumWidth: 760
     minimumHeight: 520
     visible: true
-    title: qsTr("Task View")
+    title: qsTr("OmaTask")
     color: theme.background
 
     Material.theme: theme.light ? Material.Light : Material.Dark
@@ -25,6 +25,19 @@ ApplicationWindow {
     property string openTaskId: ""
     property string addingColumnId: ""
     property string maximizedColumnId: ""
+
+    // The title in the inline "add task" field, the title that is being saved, and why the last try
+    // failed. They are here because a new board or another view replaces the field.
+    property string addingText: ""
+    property string addingSent: ""
+    property string addingSentColumnId: ""
+    property string addingError: ""
+    property int addingToken: 0
+    readonly property bool adding: addingToken !== 0
+
+    readonly property bool hasUnsavedText: backend.unsavedCount > 0 || quickAddDialog.holdsText
+                                           || adding || addingText.trim() !== ""
+    property bool quitting: false
 
     // Filters
     property string searchQuery: ""
@@ -54,7 +67,8 @@ ApplicationWindow {
     }
     readonly property bool modalOpen: quickAddDialog.opened || columnEditor.opened
                                       || priorityEditor.opened || projectEditor.opened
-                                      || notesDialog.opened || conflictDialog.opened || help.opened
+                                      || notesDialog.opened || conflictDialog.opened
+                                      || unsavedDialog.opened || help.opened
     readonly property bool typing: textInputFocused || modalOpen
 
     // --- Drag-and-drop state ---
@@ -220,8 +234,8 @@ ApplicationWindow {
                 }
             }
             // Auto-scroll BoardView horizontally.
-            if (win.viewMode === 1) {
-                const flick = boardView.flickableRef()
+            if (win.viewMode === 1 && boardLoader.item) {
+                const flick = boardLoader.item.flickableRef()
                 const bpt = win.contentItem.mapToItem(flick, win.dragX, win.dragY)
                 const maxX = Math.max(0, flick.contentWidth - flick.width)
                 if (bpt.x < 56 && flick.contentX > 0) {
@@ -259,6 +273,59 @@ ApplicationWindow {
         quickAddDialog.openWith(col, filterProjectId)
     }
 
+    // Adds the task in the inline field. Its title stays there until the service has it.
+    function submitAdding(columnId) {
+        const title = addingText.trim()
+        if (title === "" || adding || !backend.connected) return
+        addingError = ""
+        addingSent = addingText
+        addingSentColumnId = columnId
+        addingToken = backend.createTask(title, columnId, "", "none", filterProjectId, "", [], "top")
+    }
+
+    function finishAdding(ok, message) {
+        addingToken = 0
+        if (ok) {
+            // What was typed behind the title while it was saved is the start of the next one.
+            if (addingText.startsWith(addingSent))
+                addingText = addingText.slice(addingSent.length)
+            return
+        }
+        if (addingText.trim() === "") addingText = addingSent
+        if (addingColumnId === "") addingColumnId = addingSentColumnId
+        addingError = message
+    }
+
+    function cancelAdding() {
+        addingColumnId = ""
+        addingText = ""
+        addingError = ""
+    }
+
+    function quit() {
+        quitting = true
+        Qt.quit()
+    }
+
+    // Typed text gets a moment to be saved. If that fails, the user decides.
+    onClosing: function(close) {
+        if (quitting) return
+        notesDialog.flushNoteSave()
+        if (!hasUnsavedText) return
+        close.accepted = false
+        quitCheck.restart()
+    }
+    onHasUnsavedTextChanged: if (!hasUnsavedText && quitCheck.running) Qt.callLater(quit)
+
+    Timer {
+        id: quitCheck
+        interval: 400
+        onTriggered: {
+            if (win.hasUnsavedText) unsavedDialog.open()
+            else win.quit()
+        }
+    }
+
     function openPriorityEditor() { priorityEditor.open() }
     function openProjectEditor() { projectEditor.open() }
 
@@ -289,6 +356,12 @@ ApplicationWindow {
         function onConflictChanged() {
             if (backend.conflict && backend.conflict.id)
                 conflictDialog.open()
+            else
+                conflictDialog.close()
+        }
+        function onTaskCreateFinished(token, ok, message) {
+            if (win.adding && token === win.addingToken)
+                win.finishAdding(ok, message)
         }
         function onBoardChanged() {
             // Follow column rename for maximized/adding IDs.
@@ -313,14 +386,14 @@ ApplicationWindow {
     Shortcut { sequence: "O"; enabled: !win.typing; onActivated: notesDialog.open() }
     Shortcut { sequence: "?"; enabled: !win.typing; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "F1"; onActivated: help.opened ? help.close() : help.open() }
-    Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
-    Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
+    Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
+    Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: win.close() }
     Shortcut {
         sequence: "Escape"
         enabled: !win.modalOpen
         onActivated: {
             if (win.dragTask) win.cancelDrag()
-            else if (win.addingColumnId !== "") win.addingColumnId = ""
+            else if (win.addingColumnId !== "") win.cancelAdding()
             else if (win.openTaskId !== "") win.openTaskId = ""
             else if (win.maximizedColumnId !== "") win.maximizedColumnId = ""
             else if (searchField.activeFocus) {
@@ -415,7 +488,7 @@ ApplicationWindow {
                     }
 
                     // Project filter
-                    Button {
+                    SafeButton {
                         text: {
                             if (win.filterProjectId === "") return qsTr("All projects")
                             for (let i = 0; i < backend.projects.length; ++i)
@@ -439,7 +512,7 @@ ApplicationWindow {
                             }
                             Instantiator {
                                 model: backend.projects
-                                delegate: MenuItem {
+                                delegate: SafeMenuItem {
                                     required property var modelData
                                     text: modelData.name
                                     checkable: true
@@ -476,7 +549,7 @@ ApplicationWindow {
                                 title: qsTr("Priority")
                                 Instantiator {
                                     model: backend.priorities
-                                    delegate: MenuItem {
+                                    delegate: SafeMenuItem {
                                         required property var modelData
                                         text: modelData.name
                                         checkable: true
@@ -511,7 +584,7 @@ ApplicationWindow {
                                 }
                                 Instantiator {
                                     model: backend.knownActors
-                                    delegate: MenuItem {
+                                    delegate: SafeMenuItem {
                                         required property var modelData
                                         readonly property string aKey: modelData.kind === "user"
                                             ? "user"
@@ -532,7 +605,7 @@ ApplicationWindow {
                                 enabled: backend.allLabels.length > 0
                                 Instantiator {
                                     model: backend.allLabels
-                                    delegate: MenuItem {
+                                    delegate: SafeMenuItem {
                                         required property string modelData
                                         text: "#" + modelData
                                         checkable: true
@@ -611,7 +684,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         text: backend.loaded
                             ? qsTr("Service offline (read-only): %1").arg(backend.serviceError || qsTr("Reconnecting..."))
-                            : qsTr("The Task View service is not running: %1").arg(backend.serviceError || qsTr("Waiting for service..."))
+                            : qsTr("The OmaTask service is not running: %1").arg(backend.serviceError || qsTr("Waiting for service..."))
                         color: theme.colors.red
                         font.pixelSize: 12
                         wrapMode: Text.Wrap
@@ -675,39 +748,48 @@ ApplicationWindow {
                         visible: backend.loaded
                         currentIndex: win.viewMode
 
-                        TiledView {
-                            id: tiledView
-                            hostWindow: win
-                            addingColumnId: win.addingColumnId
-                            maximizedColumnId: win.maximizedColumnId
-                            onRequestAdd: function(cid) { win.addingColumnId = cid }
-                            onRequestCancelAdd: win.addingColumnId = ""
-                            onRequestEditColumn: function(col) { columnEditor.openEdit(col) }
-                            onRequestCreateColumn: columnEditor.openCreate()
-                            onRequestMaximize: function(cid) { win.maximizedColumnId = cid }
+                        // Only the view on screen exists. A hidden one would filter and lay out the
+                        // board again after each change and each letter in the search field.
+                        Loader {
+                            active: win.viewMode === 0
+                            sourceComponent: TiledView {
+                                hostWindow: win
+                                addingColumnId: win.addingColumnId
+                                maximizedColumnId: win.maximizedColumnId
+                                onRequestAdd: function(cid) { win.addingColumnId = cid }
+                                onRequestCancelAdd: win.cancelAdding()
+                                onRequestEditColumn: function(col) { columnEditor.openEdit(col) }
+                                onRequestCreateColumn: columnEditor.openCreate()
+                                onRequestMaximize: function(cid) { win.maximizedColumnId = cid }
+                            }
                         }
 
-                        BoardView {
-                            id: boardView
-                            hostWindow: win
-                            addingColumnId: win.addingColumnId
-                            onRequestAdd: function(cid) { win.addingColumnId = cid }
-                            onRequestCancelAdd: win.addingColumnId = ""
-                            onRequestEditColumn: function(col) { columnEditor.openEdit(col) }
-                            onRequestCreateColumn: columnEditor.openCreate()
+                        Loader {
+                            id: boardLoader
+                            active: win.viewMode === 1
+                            sourceComponent: BoardView {
+                                hostWindow: win
+                                addingColumnId: win.addingColumnId
+                                onRequestAdd: function(cid) { win.addingColumnId = cid }
+                                onRequestCancelAdd: win.cancelAdding()
+                                onRequestEditColumn: function(col) { columnEditor.openEdit(col) }
+                                onRequestCreateColumn: columnEditor.openCreate()
+                            }
                         }
 
-                        TaskListView {
-                            id: listView
-                            hostWindow: win
-                            addingColumnId: win.addingColumnId
-                            onRequestAdd: function(cid) { win.addingColumnId = cid }
-                            onRequestCancelAdd: win.addingColumnId = ""
+                        Loader {
+                            active: win.viewMode === 2
+                            sourceComponent: TaskListView {
+                                hostWindow: win
+                                addingColumnId: win.addingColumnId
+                                onRequestAdd: function(cid) { win.addingColumnId = cid }
+                                onRequestCancelAdd: win.cancelAdding()
+                            }
                         }
 
-                        ArchiveView {
-                            id: archiveView
-                            hostWindow: win
+                        Loader {
+                            active: win.viewMode === 3
+                            sourceComponent: ArchiveView { hostWindow: win }
                         }
                     }
 
@@ -719,7 +801,7 @@ ApplicationWindow {
 
                         SafeLabel {
                             Layout.alignment: Qt.AlignHCenter
-                            text: backend.connected ? qsTr("Loading board...") : qsTr("Waiting for Task View service")
+                            text: backend.connected ? qsTr("Loading board...") : qsTr("Waiting for OmaTask service")
                             font.pixelSize: 18
                             font.bold: true
                         }
@@ -727,7 +809,7 @@ ApplicationWindow {
                             Layout.alignment: Qt.AlignHCenter
                             text: backend.connected
                                 ? qsTr("Subscribing to live updates")
-                                : qsTr("Start taskview.service or check TASKVIEW_SOCKET")
+                                : qsTr("Start omatask.service or check OMATASK_SOCKET")
                             font.pixelSize: 13
                             color: theme.colors.muted
                         }
@@ -824,6 +906,7 @@ ApplicationWindow {
     ProjectEditorDialog { id: projectEditor; objectName: "projectEditor" }
     NotesDialog { id: notesDialog; objectName: "notesDialog" }
     ConflictDialog { id: conflictDialog; objectName: "conflictDialog" }
+    UnsavedDialog { id: unsavedDialog; objectName: "unsavedDialog"; onQuitAnyway: win.quit() }
 
     // Keyboard shortcuts popup
     Popup {

@@ -1,0 +1,56 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The app runs on Arch with Arch's Qt, so it is tested there.
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install packages
+        run: |
+          pacman -Syu --noconfirm --needed \
+            base-devel cmake dbus git jq nodejs npm qt6-base qt6-declarative qt6-svg ttf-dejavu
+
+      # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up a user and a locale like a desktop's
+        # Tests about file permissions need an ordinary user, and the container generates no locale.
+        run: |
+          useradd -m tester
+          chown -R tester .
+          sed -i 's/^#en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen
+          locale-gen
+
+      - name: Install the service's locked dependencies
+        run: su tester -c 'cd service && npm ci --no-fund --no-audit'
+
+      - name: Check and build the service
+        run: su tester -c 'cd service && npm run typecheck && bin/build'
+
+      - name: Test the service and the command
+        run: su tester -c 'cd service && LANG=en_US.UTF-8 npm test'
+
+      - name: Test the widget
+        run: su tester -c 'node widget/test_summary_model.mjs'
+
+      - name: Build and test the app and its installer
+        run: su tester -c 'LANG=en_US.UTF-8 dbus-run-session -- app/bin/test'
+
+      - name: Test the app against the service
+        run: su tester -c 'LANG=en_US.UTF-8 dbus-run-session -- bin/test-e2e'

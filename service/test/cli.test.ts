@@ -11,7 +11,7 @@ let service: ChildProcess;
 let env: Record<string, string>;
 
 function start(): Promise<void> {
-  service = spawn(process.execPath, [path.join(root, "dist/taskview-service.mjs")], { env });
+  service = spawn(process.execPath, [path.join(root, "dist/omatask-service.mjs")], { env });
   return new Promise((resolve, reject) => {
     service.stdout!.once("data", () => resolve());
     service.once("exit", (code) => reject(new Error(`exit ${code}`)));
@@ -21,7 +21,7 @@ function run(args: string[], options: { cwd?: string; env?: object; input?: stri
   return new Promise<{ code: number; out: string; err: string }>((resolve) => {
     const child = execFile(
       process.execPath,
-      [path.join(root, "dist/taskview.mjs"), ...args],
+      [path.join(root, "dist/omatask.mjs"), ...args],
       { cwd: options.cwd ?? dir, env: { ...env, ...options.env } },
       (error, out, err) => resolve({ code: error ? Number(error.code) : 0, out, err }),
     );
@@ -32,14 +32,14 @@ const json = async (...args: string[]) => JSON.parse((await run([...args, "--jso
 
 beforeAll(async () => {
   execFileSync(process.execPath, [path.join(root, "node_modules/rolldown/bin/cli.mjs"), "-c"], { cwd: root });
-  dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "taskview-cli-")));
+  dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "omatask-cli-")));
   env = {
     PATH: "/usr/bin",
     HOME: dir,
-    TASKVIEW_SOCKET: path.join(dir, "s.sock"),
-    TASKVIEW_DATA_DIR: path.join(dir, "data"),
-    TASKVIEW_IMPORT_FROM: "",
-    TASKVIEW_AS: "Tester",
+    OMATASK_SOCKET: path.join(dir, "s.sock"),
+    OMATASK_DATA_DIR: path.join(dir, "data"),
+    OMATASK_IMPORT_FROM: "",
+    OMATASK_AS: "Tester",
   };
   await start();
 }, 30_000);
@@ -90,6 +90,16 @@ it("creates several from JSON, and nothing when one is wrong", async () => {
   expect((await json("list")).total).toBe(before + 2);
 });
 
+it("reads a board whose text has Unicode line separators in it", async () => {
+  const description = "one\u2028two\u2029three";
+  const created = await run(["create", JSON.stringify({ tasks: [{ title: "Separators", description }] })]);
+  expect(created).toMatchObject({ code: 0, err: "" });
+  const board = await run(["board"]);
+  expect(board).toMatchObject({ code: 0, err: "" });
+  expect(board.out).toContain(description);
+  expect(() => JSON.parse(board.out)).not.toThrow();
+});
+
 it("explains mistakes and exits with 1", async () => {
   const errors: [string[], RegExp][] = [
     [["list", "--colum", "todo"], /Unknown option --colum/],
@@ -111,7 +121,7 @@ it("explains mistakes and exits with 1", async () => {
 });
 
 it("helps with and without a command", async () => {
-  expect((await run([])).out).toContain("taskview-cli list");
+  expect((await run([])).out).toContain("omatask list");
   expect((await run(["help", "create"])).out).toContain("--due-date TEXT");
   expect((await run(["move", "--help"])).out).toContain("--before-id");
   expect((await run(["help", "nope"])).code).toBe(1);
@@ -126,7 +136,7 @@ it("keeps notes safe from blind overwrites", async () => {
 });
 
 it("watches, survives a restart of the service, and says when it is down", async () => {
-  const child = spawn(process.execPath, [path.join(root, "dist/taskview.mjs"), "watch", "--summary"], { env });
+  const child = spawn(process.execPath, [path.join(root, "dist/omatask.mjs"), "watch", "--summary"], { env });
   const first = await new Promise<Buffer>((resolve) => child.stdout.once("data", resolve));
   expect(JSON.parse(first.toString()).event).toBe("summary");
   const ended = new Promise((resolve) => child.once("exit", resolve));

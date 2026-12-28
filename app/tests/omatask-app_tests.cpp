@@ -5,7 +5,10 @@
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QLockFile>
+#include <QPointer>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickStyle>
@@ -13,6 +16,9 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <functional>
+#include <memory>
+#include <utility>
 
 #include "backend.h"
 #include "singleinstance.h"
@@ -172,7 +178,7 @@ QJsonObject sampleBoard(int rev = 1) {
          }},
         {"projects",
          QJsonArray{
-             QJsonObject{{"id", "proj-1"}, {"name", "Task View"}, {"path", "/tmp/taskview"}},
+             QJsonObject{{"id", "proj-1"}, {"name", "OmaTask"}, {"path", "/tmp/omatask"}},
          }},
         {"tasks",
          QJsonArray{
@@ -183,7 +189,7 @@ QJsonObject sampleBoard(int rev = 1) {
                  {"columnId", "todo"},
                  {"priority", "high"},
                  {"labels", QJsonArray{"ui"}},
-                 {"project", QJsonObject{{"id", "proj-1"}, {"name", "Task View"}}},
+                 {"project", QJsonObject{{"id", "proj-1"}, {"name", "OmaTask"}}},
                  {"assignee", QJsonObject{{"kind", "agent"}, {"agentId", "terminal:claude"}, {"name", "Claude"}}},
                  {"dueDate", "2026-12-30"},
                  {"blockedBy", QJsonArray{}},
@@ -252,7 +258,48 @@ public:
     QList<QJsonObject> receivedOps;
     QList<QJsonObject> receivedOrigins;
     QString refuseNextMessage;
+    QString refuseNextCode = "refused";
     bool dropNextApplyBeforeReply = false;
+    bool deferApplies = false; // never answers
+    bool holdApplies = false;  // answers on release()
+
+    void release() {
+        holdApplies = false;
+        const auto held = std::exchange(m_held, {});
+        for (const auto &answer : held)
+            answer();
+    }
+
+    QJsonObject find(const QString &list, const QString &id) const {
+        for (const QJsonValue &value : board.value(list).toArray())
+            if (value.toObject().value("id").toString() == id)
+                return value.toObject();
+        return {};
+    }
+
+    // Changes a task or note without telling the clients.
+    void edit(const QString &list, const QString &id, const QJsonObject &values) {
+        QJsonArray items = board.value(list).toArray();
+        for (int i = 0; i < items.size(); ++i) {
+            QJsonObject entry = items[i].toObject();
+            if (entry.value("id").toString() != id)
+                continue;
+            for (auto it = values.begin(); it != values.end(); ++it)
+                entry.insert(it.key(), it.value());
+            items[i] = entry;
+        }
+        board.insert(list, items);
+    }
+
+    // Adds a copy of a task or note under another ID.
+    void copy(const QString &list, const QString &id, const QString &newId, const QJsonObject &values) {
+        QJsonArray items = board.value(list).toArray();
+        QJsonObject entry = find(list, id);
+        entry.insert("id", newId);
+        items.append(entry);
+        board.insert(list, items);
+        edit(list, newId, values);
+    }
 
     void pushBoard(const QJsonObject &change = {}) {
         QJsonObject ev{{"event", "board"},
@@ -297,71 +344,181 @@ private:
             const QJsonObject op = params.value("op").toObject();
             receivedOps << op;
             receivedOrigins << params.value("origin").toObject();
+            if (deferApplies)
+                return;
+            if (holdApplies) {
+                m_held << [this, client = QPointer<QLocalSocket>(sock), id, op] {
+                    if (client)
+                        answerApply(client.data(), id, op);
+                };
+                return;
+            }
             if (dropNextApplyBeforeReply) {
                 dropNextApplyBeforeReply = false;
                 sock->disconnectFromServer();
                 return;
             }
-            if (!refuseNextMessage.isEmpty()) {
-                const QString msg = refuseNextMessage;
-                refuseNextMessage.clear();
-                sendReply(sock, id, QJsonObject{{"error", QJsonObject{{"code", "refused"}, {"message", msg}}}});
+            answerApply(sock, id, op);
+        }
+    }
+
+    void refuse(QLocalSocket *sock, const QJsonValue &id, const QString &code, const QString &message) {
+        sendReply(sock, id, QJsonObject{{"error", QJsonObject{{"code", code}, {"message", message}}}});
+    }
+
+    void answerApply(QLocalSocket *sock, const QJsonValue &id, const QJsonObject &op) {
+        if (!refuseNextMessage.isEmpty()) {
+            refuse(sock, id, refuseNextCode, std::exchange(refuseNextMessage, QString()));
+            return;
+        }
+        const QString type = op.value("type").toString();
+        const QString taskId = op.value("taskId").toString();
+        const bool isNote = type == "note.update";
+        const QString list = isNote ? "notes" : "tasks";
+        const QString itemId = isNote ? op.value("noteId").toString() : taskId;
+        const QJsonObject expect = op.value("expect").toObject();
+        for (auto it = expect.begin(); it != expect.end(); ++it) {
+            if (find(list, itemId).value(it.key()) != it.value()) {
+                refuse(sock, id, "refused", "The " + it.key() + " changed while you were editing it");
                 return;
             }
-            const int nextRev = board.value("revision").toInt() + 1;
-            board.insert("revision", nextRev);
-            QJsonArray taskIds;
-            if (op.value("type").toString() == "task.create") {
-                QJsonArray tasks = board.value("tasks").toArray();
-                const QString newId = QString("T-%1").arg(tasks.size() + 1);
-                QJsonObject t = op.value("fields").toObject();
-                t.insert("id", newId);
-                t.insert("columnId", op.value("columnId").toString("todo"));
-                t.insert("priority", t.value("priority").toString("none"));
-                t.insert("labels", t.value("labels").toArray());
-                t.insert("blockedBy", QJsonArray{});
-                t.insert("checklist", QJsonArray{});
-                t.insert("comments", QJsonArray{});
-                t.insert("activity", QJsonArray{});
-                t.insert("createdAt", "2026-12-27T12:05:00Z");
-                t.insert("updatedAt", "2026-12-27T12:05:00Z");
-                tasks.prepend(t);
-                board.insert("tasks", tasks);
-                taskIds.append(newId);
-            } else if (op.value("type").toString() == "task.move") {
-                const QString tid = op.value("taskId").toString();
-                const QString colId = op.value("columnId").toString();
-                QJsonArray tasks = board.value("tasks").toArray();
-                for (int i = 0; i < tasks.size(); ++i) {
-                    QJsonObject t = tasks[i].toObject();
-                    if (t.value("id").toString() == tid) {
-                        t.insert("columnId", colId);
-                        tasks[i] = t;
-                    }
-                }
-                board.insert("tasks", tasks);
-                taskIds.append(tid);
-            }
-            sendReply(sock, id, QJsonObject{{"result", QJsonObject{{"revision", nextRev}, {"taskIds", taskIds}}}});
-            pushBoard(QJsonObject{{"taskIds", taskIds}, {"noteIds", QJsonArray{}}, {"byAgent", QJsonArray{}}});
         }
+
+        const int nextRev = board.value("revision").toInt() + 1;
+        board.insert("revision", nextRev);
+        QJsonArray taskIds;
+        if (type == "task.create") {
+            QJsonArray tasks = board.value("tasks").toArray();
+            const QString newId = QString("T-%1").arg(tasks.size() + 1);
+            QJsonObject t = op.value("fields").toObject();
+            t.insert("id", newId);
+            t.insert("columnId", op.value("columnId").toString("todo"));
+            t.insert("priority", t.value("priority").toString("none"));
+            t.insert("labels", t.value("labels").toArray());
+            t.insert("blockedBy", QJsonArray{});
+            t.insert("checklist", QJsonArray{});
+            t.insert("comments", QJsonArray{});
+            t.insert("activity", QJsonArray{});
+            t.insert("createdAt", "2026-12-27T12:05:00Z");
+            t.insert("updatedAt", "2026-12-27T12:05:00Z");
+            tasks.prepend(t);
+            board.insert("tasks", tasks);
+            taskIds.append(newId);
+        } else if (type == "task.move") {
+            edit("tasks", taskId, {{"columnId", op.value("columnId")}});
+            taskIds.append(taskId);
+        } else if (type == "task.update") {
+            edit("tasks", taskId, op.value("fields").toObject());
+            taskIds.append(taskId);
+        } else if (type == "note.update") {
+            for (const QString field : {"title", "body"})
+                if (op.contains(field))
+                    edit("notes", itemId, {{field, op.value(field)}});
+        } else if (type == "comment.add") {
+            QJsonArray comments = find("tasks", taskId).value("comments").toArray();
+            comments.append(QJsonObject{{"id", QString("m%1").arg(nextRev)},
+                                        {"author", QJsonObject{{"kind", "user"}, {"name", "You"}}},
+                                        {"body", op.value("body")},
+                                        {"at", "2026-12-27T12:06:00Z"}});
+            edit("tasks", taskId, {{"comments", comments}});
+            taskIds.append(taskId);
+        } else if (type == "task.delete") {
+            taskIds = op.value("taskIds").toArray();
+            QJsonArray kept;
+            for (const QJsonValue &task : board.value("tasks").toArray())
+                if (!taskIds.contains(task.toObject().value("id")))
+                    kept.append(task);
+            board.insert("tasks", kept);
+        }
+        sendReply(sock, id, QJsonObject{{"result", QJsonObject{{"revision", nextRev}, {"taskIds", taskIds}}}});
+        pushBoard(QJsonObject{{"taskIds", taskIds}, {"noteIds", QJsonArray{}}, {"byAgent", QJsonArray{}}});
     }
 
     QLocalServer m_server;
     QList<QLocalSocket *> m_clients;
+    QList<std::function<void()>> m_held;
+};
+
+// A backend and the service it talks to.
+struct Connected {
+    QTemporaryDir dir;
+    FakeService service{dir.filePath("omatask.sock")};
+    Backend backend;
+
+    bool start() {
+        backend.start(dir.filePath("omatask.sock"));
+        return QTest::qWaitFor([this] { return backend.loaded(); });
+    }
+    bool goOffline() {
+        service.closeAll();
+        return QTest::qWaitFor([this] { return !backend.connected(); });
+    }
+    QString saved(const QString &list, const QString &id, const QString &field) const {
+        return service.find(list, id).value(field).toString();
+    }
+    QString drafted(const QString &kind, const QString &id, const QString &field, const QString &key = "text") const {
+        return backend.draft(kind, id, field).value(key).toString();
+    }
+};
+
+// The real window. Make it after its backend, so that it goes first.
+struct Window {
+    Translator translator;
+    Theme theme;
+    QStringList warnings;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = nullptr;
+
+    explicit Window(Connected &app) : translator(app.dir.path() + "/language"), theme(app.dir.path()) {
+        QCoreApplication::installTranslator(&translator);
+        QObject::connect(&engine, &QQmlEngine::warnings, &engine, [this](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &app.backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        if (!engine.rootObjects().isEmpty())
+            window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    }
+    ~Window() { QCoreApplication::removeTranslator(&translator); }
+
+    bool isShown() { return window && QTest::qWaitForWindowExposed(window); }
+    QObject *find(const QString &name) const { return window->findChild<QObject *>(name); }
+    QString text(const QString &name) const {
+        const QObject *found = find(name);
+        return found ? found->property("text").toString() : QString("(no %1)").arg(name);
+    }
+    bool type(const QString &name, const QString &text) const {
+        QObject *found = find(name);
+        return found && found->setProperty("text", text);
+    }
+    bool click(const QString &name) const {
+        QObject *found = find(name);
+        return found && found->property("enabled").toBool() && QMetaObject::invokeMethod(found, "clicked");
+    }
+    bool isOpen(const QString &name) const {
+        const QObject *found = find(name);
+        return found && found->property("opened").toBool();
+    }
 };
 
 } // namespace
 
-class TaskViewTests : public QObject {
+class OmaTaskTests : public QObject {
     Q_OBJECT
 
 private slots:
-    void initTestCase() { QQuickStyle::setStyle("Material"); }
+    void initTestCase() {
+        QQuickStyle::setStyle("Material");
+        // Several tests open and close a window.
+        QGuiApplication::setQuitOnLastWindowClosed(false);
+    }
 
     void protocolConnectsSubscribesAndAppliesOps() {
         QTemporaryDir dir;
-        const QString sock = dir.filePath("taskview.sock");
+        const QString sock = dir.filePath("omatask.sock");
         FakeService service(sock);
 
         Backend backend;
@@ -388,16 +545,16 @@ private slots:
         // Agent-change highlight arrives in board event.
         service.board.insert("revision", 4);
         service.pushBoard(QJsonObject{{"taskIds", QJsonArray{"T-1"}}, {"noteIds", QJsonArray{}}, {"byAgent", QJsonArray{"T-1"}}});
-        QTRY_VERIFY(backend.isHighlighted("T-1"));
+        QTRY_VERIFY(backend.highlightedIds().contains("T-1"));
 
-        // Refused edit with expect surfaces conflict object.
-        service.refuseNextMessage = "The title of T-1 changed while you were editing it";
-        backend.updateTaskFields("T-1", QVariantMap{{"title", "My title"}}, QVariantMap{{"title", "Old title"}});
+        // An edit that started from a text that is no longer saved surfaces a conflict.
+        backend.saveDraft("task", "T-1", "title", "My title", "Old title");
         QTRY_VERIFY(!backend.conflict().isEmpty());
         QCOMPARE(backend.conflict().value("id").toString(), QString("T-1"));
         QCOMPARE(backend.conflict().value("localValue").toString(), QString("My title"));
         backend.clearConflict();
         QVERIFY(backend.conflict().isEmpty());
+        QCOMPARE(backend.unsavedCount(), 0);
 
         // Disconnecting preserves the last loaded board in read-only mode.
         service.closeAll();
@@ -408,7 +565,7 @@ private slots:
 
     void retriesInFlightApplyWithSameOriginAfterReconnect() {
         QTemporaryDir dir;
-        const QString sock = dir.filePath("taskview.sock");
+        const QString sock = dir.filePath("omatask.sock");
         FakeService service(sock);
 
         Backend backend;
@@ -429,9 +586,175 @@ private slots:
         QTRY_COMPARE(backend.openCount(), 2);
     }
 
+    void retriesPendingAppliesInSendOrder() {
+        QTemporaryDir dir;
+        const QString sock = dir.filePath("omatask.sock");
+        FakeService service(sock);
+        Backend backend;
+        backend.start(sock);
+        QTRY_VERIFY(backend.loaded());
+
+        service.deferApplies = true;
+        for (int i = 0; i < 8; ++i)
+            backend.createTask(QString("Task %1").arg(i), "todo");
+        QTRY_COMPARE(service.receivedOps.size(), 8);
+        service.deferApplies = false;
+        service.closeAll();
+        QTRY_COMPARE_WITH_TIMEOUT(service.receivedOps.size(), 16, 4000);
+        QCOMPARE(service.receivedOps.mid(8), service.receivedOps.mid(0, 8));
+        QCOMPARE(service.receivedOrigins.mid(8), service.receivedOrigins.mid(0, 8));
+    }
+
+    void aRefusedTextStaysADraftWithoutAConflict() {
+        Connected app;
+        QVERIFY(app.start());
+        const QString base = app.saved("tasks", "T-1", "description");
+        app.service.refuseNextMessage = "The description is too long";
+        app.backend.saveDraft("task", "T-1", "description", "Mine", base);
+        QTRY_COMPARE(app.drafted("task", "T-1", "description", "error"), QString("The description is too long"));
+        QCOMPARE(app.drafted("task", "T-1", "description"), QString("Mine"));
+        QVERIFY(app.backend.conflict().isEmpty());
+
+        // Another board does not make it a conflict either, and does not send it again.
+        app.service.board.insert("revision", 2);
+        app.service.pushBoard();
+        QTRY_COMPARE(app.backend.revision(), 2);
+        QVERIFY(app.backend.conflict().isEmpty());
+        QCOMPARE(app.service.receivedOps.size(), 1);
+
+        app.backend.saveDraft("task", "T-1", "description", "Shorter", base);
+        QTRY_COMPARE(app.backend.unsavedCount(), 0);
+        QCOMPARE(app.saved("tasks", "T-1", "description"), QString("Shorter"));
+    }
+
+    void aStaleTextIsAConflictAndKeepMineIsStillGuarded() {
+        Connected app;
+        QVERIFY(app.start());
+        const QString base = app.saved("notes", "N-1", "body");
+        // The refusal arrives before the board that explains it.
+        app.service.edit("notes", "N-1", {{"body", "Theirs"}});
+        app.backend.saveDraft("note", "N-1", "body", "Mine", base);
+        QTRY_VERIFY(!app.drafted("note", "N-1", "body", "error").isEmpty());
+        QVERIFY(app.backend.conflict().isEmpty());
+        app.service.pushBoard();
+        QTRY_COMPARE(app.backend.conflict().value("remoteValue").toString(), QString("Theirs"));
+        QCOMPARE(app.backend.conflict().value("localValue").toString(), QString("Mine"));
+        QVERIFY(!app.backend.conflict().value("missing").toBool());
+
+        app.backend.resolveConflictKeepMine();
+        QVERIFY(app.backend.conflict().isEmpty());
+        QTRY_COMPARE(app.backend.unsavedCount(), 0);
+        QCOMPARE(app.service.receivedOps.last().value("expect").toObject().value("body").toString(), QString("Theirs"));
+        QCOMPARE(app.saved("notes", "N-1", "body"), QString("Mine"));
+    }
+
+    void textTypedWhileASaveIsPendingIsKept() {
+        Connected app;
+        QVERIFY(app.start());
+        const QString base = app.saved("notes", "N-1", "body");
+        app.service.holdApplies = true;
+        app.backend.saveDraft("note", "N-1", "body", "one", base);
+        QTRY_COMPARE(app.service.receivedOps.size(), 1);
+        app.backend.stashDraft("note", "N-1", "body", "one two", base);
+        app.service.release();
+        QTRY_COMPARE(app.drafted("note", "N-1", "body", "base"), QString("one"));
+        QCOMPARE(app.drafted("note", "N-1", "body"), QString("one two"));
+
+        // One that was to be saved goes out after the first, from the text that the first saved.
+        app.service.holdApplies = true;
+        app.backend.saveDraft("note", "N-1", "body", "one two", "one");
+        QTRY_COMPARE(app.service.receivedOps.size(), 2);
+        app.backend.saveDraft("note", "N-1", "body", "one two three", "one");
+        QCOMPARE(app.service.receivedOps.size(), 2);
+        app.service.release();
+        QTRY_COMPARE(app.backend.unsavedCount(), 0);
+        QCOMPARE(app.service.receivedOps.size(), 3);
+        QCOMPARE(app.service.receivedOps.last().value("expect").toObject().value("body").toString(), QString("one two"));
+        QCOMPARE(app.saved("notes", "N-1", "body"), QString("one two three"));
+        QVERIFY(app.backend.conflict().isEmpty());
+    }
+
+    void aDraftSavedOfflineIsSentAfterAReconnect() {
+        Connected app;
+        QVERIFY(app.start());
+        QVERIFY(app.goOffline());
+        app.backend.saveDraft("task", "T-1", "title", "Offline title", app.saved("tasks", "T-1", "title"));
+        QVERIFY(!app.drafted("task", "T-1", "title", "error").isEmpty());
+        QTRY_COMPARE(app.backend.unsavedCount(), 0);
+        QCOMPARE(app.saved("tasks", "T-1", "title"), QString("Offline title"));
+    }
+
+    void aDraftNeverGoesToAnotherItemWithItsId() {
+        for (const bool sameBoard : {true, false}) {
+            Connected app;
+            QVERIFY(app.start());
+            QVERIFY(app.goOffline());
+            app.backend.saveDraft("note", "N-1", "body", "Mine", app.saved("notes", "N-1", "body"));
+            app.backend.stashDraft("task", "T-1", "comment", "For the old task", "");
+            // Only what tells the items apart differs. The texts are the same, so `expect` would not help.
+            if (sameBoard) {
+                app.service.edit("notes", "N-1", {{"createdAt", "2026-12-28T09:00:00Z"}});
+                app.service.edit("tasks", "T-1", {{"createdAt", "2026-12-28T09:00:00Z"}});
+            } else {
+                app.service.board.insert("id", "board-test-2");
+            }
+
+            QTRY_VERIFY(app.backend.conflict().value("missing").toBool());
+            QCOMPARE(app.backend.conflict().value("localValue").toString(), QString("Mine"));
+            // The editors of the new items do not get the old text, and no request brings it there.
+            QVERIFY(app.backend.draft("note", "N-1", "body").isEmpty());
+            QVERIFY(app.backend.draft("task", "T-1", "comment").isEmpty());
+            app.backend.sendComment("T-1");
+            app.backend.resolveConflictKeepMine();
+            app.backend.clearConflict();
+            QCOMPARE(app.backend.conflict().value("localValue").toString(), QString("For the old task"));
+            app.backend.clearConflict();
+            QCOMPARE(app.backend.unsavedCount(), 0);
+            QTest::qWait(50);
+            QVERIFY(app.service.receivedOps.isEmpty());
+        }
+    }
+
+    void aCommentThatFailsComesBack() {
+        Connected app;
+        QVERIFY(app.start());
+        app.service.refuseNextCode = "internal";
+        app.service.refuseNextMessage = "The disk is full";
+        app.backend.stashDraft("task", "T-1", "comment", "Hello ", "");
+        app.backend.sendComment("T-1");
+        QTRY_COMPARE(app.drafted("task", "T-1", "comment", "error"), QString("The disk is full"));
+        QCOMPARE(app.drafted("task", "T-1", "comment"), QString("Hello"));
+        QVERIFY(app.backend.conflict().isEmpty());
+
+        app.backend.sendComment("T-1");
+        QTRY_COMPARE(app.backend.unsavedCount(), 0);
+        QCOMPARE(app.service.find("tasks", "T-1").value("comments").toArray().size(), 1);
+        QCOMPARE(app.service.receivedOps.last().value("body").toString(), QString("Hello"));
+    }
+
+    void createTaskReportsHowItWent() {
+        Connected app;
+        QVERIFY(app.start());
+        QSignalSpy finished(&app.backend, &Backend::taskCreateFinished);
+        const int first = app.backend.createTask("One", "todo");
+        QVERIFY(first > 0);
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(finished[0][0].toInt(), first);
+        QVERIFY(finished[0][1].toBool());
+
+        // Offline, the answer is known at once, but must not come before the token.
+        QVERIFY(app.goOffline());
+        const int second = app.backend.createTask("Two", "todo");
+        QCOMPARE(finished.size(), 1);
+        QTRY_COMPARE(finished.size(), 2);
+        QCOMPARE(finished[1][0].toInt(), second);
+        QVERIFY(!finished[1][1].toBool());
+        QVERIFY(!finished[1][2].toString().isEmpty());
+    }
+
     void columnPriorityAndProjectOpsSendCorrectWirePayloads() {
         QTemporaryDir dir;
-        const QString sock = dir.filePath("taskview.sock");
+        const QString sock = dir.filePath("omatask.sock");
         FakeService service(sock);
 
         Backend backend;
@@ -488,6 +811,39 @@ private slots:
         SingleInstance secondary(sock);
         QVERIFY(secondary.tryForward("task:T-12"));
         QTRY_COMPARE(received, QStringList{"task:T-12"});
+        QVERIFY(!secondary.listen());
+        QVERIFY(secondary.tryForward("show"));
+        QTRY_COMPARE(received.last(), QString("show"));
+    }
+
+    void singleInstanceWaitsForAnotherStart() {
+        QTemporaryDir dir;
+        const QString sock = dir.filePath("app.sock");
+        QLockFile otherStart(sock + ".lock");
+        QVERIFY(otherStart.tryLock());
+        SingleInstance late(sock);
+        QVERIFY(!late.listen());
+        QVERIFY(!QFile::exists(sock));
+        otherStart.unlock();
+        QVERIFY(late.listen());
+    }
+
+    void singleInstancePreservesFileAndDirectoryPermissions() {
+        QTemporaryDir dir;
+        const QString sock = dir.filePath("app.sock");
+        const auto permissions = QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner | QFile::ExeGroup;
+        QVERIFY(QFile::setPermissions(dir.path(), permissions));
+        QVERIFY(write(sock, "keep me"));
+        SingleInstance primary(sock);
+        QVERIFY(!primary.listen());
+        QFile file(sock);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("keep me"));
+        QVERIFY(QFile::permissions(dir.path()).testFlag(QFile::ExeGroup));
+        file.close();
+        QVERIFY(file.remove());
+        QVERIFY(primary.listen());
+        QVERIFY(QFile::permissions(dir.path()).testFlag(QFile::ExeGroup));
     }
 
     void themeFallsBack() {
@@ -665,7 +1021,7 @@ private slots:
 
     void windowLoadsAnswersKeyboardAndRendersLiveBoard() {
         QTemporaryDir dir;
-        const QString sock = dir.filePath("taskview.sock");
+        const QString sock = dir.filePath("omatask.sock");
         FakeService service(sock);
 
         Translator translator(dir.path() + "/language");
@@ -737,8 +1093,12 @@ private slots:
                                   Q_ARG(QVariant, taskVar), Q_ARG(QVariant, QVariant()),
                                   Q_ARG(QVariant, 150.0), Q_ARG(QVariant, 180.0),
                                   Q_ARG(QVariant, 40.0), Q_ARG(QVariant, 20.0));
-        QMetaObject::invokeMethod(window, "moveDrag", Q_ARG(QVariant, 470.0), Q_ARG(QVariant, 180.0));
-        QTRY_COMPARE(window->property("dropColumnId").toString(), QString("in-progress"));
+        // The board view was made just now, and has no size until the next frame.
+        const auto dropColumn = [window] {
+            QMetaObject::invokeMethod(window, "moveDrag", Q_ARG(QVariant, 470.0), Q_ARG(QVariant, 180.0));
+            return window->property("dropColumnId").toString();
+        };
+        QTRY_COMPARE(dropColumn(), QString("in-progress"));
         QMetaObject::invokeMethod(window, "finishDrag", Q_ARG(QVariant, 470.0), Q_ARG(QVariant, 180.0));
         QTRY_COMPARE(backend.revision(), 2);
         QCOMPARE(backend.taskById("T-1").value("columnId").toString(), QString("in-progress"));
@@ -748,7 +1108,208 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
+
+    void noteTextSurvivesAFailedSaveAndAnotherNote() {
+        Connected app;
+        app.service.copy("notes", "N-1", "N-2", {{"title", "Other"}, {"body", "Second"}});
+        QVERIFY(app.start());
+        Window w(app);
+        QVERIFY(w.isShown());
+        QObject *notes = w.find("notesDialog");
+        QVERIFY(notes);
+        const auto show = [&](const QString &id) {
+            notes->setProperty("selectedNoteId", id);
+            QMetaObject::invokeMethod(notes, "syncEditors", Q_ARG(QVariant, true));
+            return notes->property("loadedNoteId").toString();
+        };
+        QVERIFY(QMetaObject::invokeMethod(notes, "open"));
+        QTRY_VERIFY(w.isOpen("notesDialog"));
+        QCOMPARE(show("N-1"), QString("N-1"));
+
+        // The board that follows a failed save has the old text, and must not bring it back.
+        app.service.refuseNextCode = "internal";
+        app.service.refuseNextMessage = "The disk is full";
+        QVERIFY(w.type("noteBody", "Typed"));
+        QMetaObject::invokeMethod(notes, "flushNoteSave");
+        QTRY_COMPARE(notes->property("saveError").toString(), QString("The disk is full"));
+        app.service.board.insert("revision", 2);
+        app.service.pushBoard();
+        QTRY_COMPARE(app.backend.revision(), 2);
+        QCOMPARE(w.text("noteBody"), QString("Typed"));
+
+        // Another note tries the save again. When that fails too, the text waits with its own note.
+        app.service.refuseNextMessage = "The disk is full";
+        QCOMPARE(show("N-2"), QString("N-2"));
+        QCOMPARE(w.text("noteBody"), QString("Second"));
+        QTRY_COMPARE(app.service.receivedOps.size(), 2);
+        QCOMPARE(app.service.receivedOps.last().value("noteId").toString(), QString("N-1"));
+        QTRY_COMPARE(app.drafted("note", "N-1", "body", "saving"), QString("false"));
+        QCOMPARE(show("N-1"), QString("N-1"));
+        QCOMPARE(w.text("noteBody"), QString("Typed"));
+
+        QMetaObject::invokeMethod(notes, "flushNoteSave");
+        QTRY_COMPARE(app.backend.unsavedCount(), 0);
+        QCOMPARE(app.saved("notes", "N-1", "body"), QString("Typed"));
+        QCOMPARE(app.saved("notes", "N-2", "body"), QString("Second"));
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void quickAddKeepsItsTextUntilTheTaskIsSaved() {
+        Connected app;
+        QVERIFY(app.start());
+        Window w(app);
+        QVERIFY(w.isShown());
+        QMetaObject::invokeMethod(w.window, "openQuickAdd");
+        QTRY_VERIFY(w.isOpen("quickAddDialog"));
+        QVERIFY(w.type("quickAddTitle", "A new task"));
+        QVERIFY(w.type("quickAddDescription", "With details"));
+
+        QMetaObject::invokeMethod(w.find("quickAddDialog"), "close");
+        QTRY_VERIFY(!w.find("quickAddDialog")->property("visible").toBool());
+        QMetaObject::invokeMethod(w.window, "openQuickAdd");
+        QTRY_VERIFY(w.isOpen("quickAddDialog"));
+        QCOMPARE(w.text("quickAddTitle"), QString("A new task"));
+        QCOMPARE(w.text("quickAddDescription"), QString("With details"));
+
+        app.service.refuseNextMessage = "The board is full";
+        QVERIFY(w.click("quickAddCreate"));
+        QTRY_COMPARE(w.find("quickAddDialog")->property("saveError").toString(), QString("The board is full"));
+        QVERIFY(w.isOpen("quickAddDialog"));
+
+        // It is still there after the dialog was closed, too.
+        QMetaObject::invokeMethod(w.find("quickAddDialog"), "close");
+        QTRY_VERIFY(!w.find("quickAddDialog")->property("visible").toBool());
+        QMetaObject::invokeMethod(w.window, "openQuickAdd");
+        QTRY_VERIFY(w.isOpen("quickAddDialog"));
+        QCOMPARE(w.text("quickAddTitle"), QString("A new task"));
+        QCOMPARE(w.text("quickAddDescription"), QString("With details"));
+
+        QVERIFY(w.click("quickAddCreate"));
+        QTRY_VERIFY(!w.find("quickAddDialog")->property("visible").toBool());
+        QTRY_COMPARE(app.backend.openCount(), 2);
+        QCOMPARE(w.text("quickAddTitle"), QString());
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void draftsStayWithTheirTask() {
+        Connected app;
+        app.service.copy("tasks", "T-1", "T-2", {{"title", "Another task"}});
+        QVERIFY(app.start());
+        Window w(app);
+        QVERIFY(w.isShown());
+        app.backend.handleCommand("task:T-1");
+        QTRY_VERIFY(w.find("commentInput"));
+        QVERIFY(w.type("commentInput", "For the first"));
+
+        // A refused description stays in its editor.
+        app.service.refuseNextMessage = "The description is too long";
+        QVERIFY(w.type("taskDescriptionEditor", "Long text"));
+        QVERIFY(w.click("taskDescriptionSave"));
+        QTRY_VERIFY(!app.drafted("task", "T-1", "description", "error").isEmpty());
+        QCOMPARE(w.text("taskDescriptionEditor"), QString("Long text"));
+        QVERIFY(!w.isOpen("conflictDialog"));
+
+        app.backend.handleCommand("task:T-2");
+        QTRY_COMPARE(w.text("commentInput"), QString());
+        QCOMPARE(w.text("taskDescriptionEditor"), app.saved("tasks", "T-2", "description"));
+        app.backend.handleCommand("task:T-1");
+        QTRY_COMPARE(w.text("commentInput"), QString("For the first"));
+        QCOMPARE(w.text("taskDescriptionEditor"), QString("Long text"));
+        QCOMPARE(app.service.receivedOps.size(), 1);
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void conflictDialogFollowsTheConflict() {
+        Connected app;
+        QVERIFY(app.start());
+        Window w(app);
+        QVERIFY(w.isShown());
+        app.backend.saveDraft("task", "T-1", "title", "Mine", "An older title");
+        QTRY_VERIFY(w.isOpen("conflictDialog"));
+        QVERIFY(w.click("conflictKeepMine"));
+        QTRY_VERIFY(!w.find("conflictDialog")->property("visible").toBool());
+        QTRY_COMPARE(app.saved("tasks", "T-1", "title"), QString("Mine"));
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void closingTheWindowAsksAboutUnsavedText() {
+        Connected app;
+        QVERIFY(app.start());
+        Window w(app);
+        QVERIFY(w.isShown());
+        app.backend.stashDraft("task", "T-1", "comment", "Not sent", "");
+        w.window->close();
+        QTRY_VERIFY(w.isOpen("unsavedDialog"));
+        QVERIFY(w.window->isVisible());
+        QCOMPARE(app.drafted("task", "T-1", "comment"), QString("Not sent"));
+        app.backend.discardDraft("task", "T-1", "comment");
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void boardTextIsPlainInControls() {
+        const QString name = "<b>R&D</b>";
+        Connected app;
+        app.service.edit("projects", "proj-1", {{"name", name}});
+        app.service.edit("tasks", "T-1", {{"project", QJsonObject{{"id", "proj-1"}, {"name", name}}}});
+        QVERIFY(app.start());
+        Window w(app);
+        QVERIFY(w.isShown());
+        w.window->setProperty("filterProjectId", "proj-1");
+        app.backend.handleCommand("task:T-1");
+        QTRY_VERIFY(w.find("commentInput"));
+
+        // Every label in the window that shows the name, whatever control it is in.
+        int labels = 0;
+        std::function<void(QQuickItem *)> check = [&](QQuickItem *from) {
+            const QVariant format = from->property("textFormat");
+            if (format.isValid() && from->property("text").toString().contains("<b>R")) {
+                ++labels;
+                QCOMPARE(format.toInt(), int(Qt::PlainText));
+                QVERIFY(from->property("text").toString().contains(name));
+            }
+            for (QQuickItem *child : from->childItems())
+                check(child);
+        };
+        check(w.window->contentItem());
+        QVERIFY(labels >= 2);
+
+        for (const QByteArray type : {"SafeMenuItem", "SafeButton"}) {
+            QQmlComponent component(&w.engine);
+            component.setData("import QtQuick\n" + type + " { text: \"<b>R&D</b>\" }", QUrl("qrc:/Sample.qml"));
+            const std::unique_ptr<QObject> control(component.create());
+            QVERIFY2(control, qPrintable(component.errorString()));
+            auto *label = control->property("contentItem").value<QQuickItem *>();
+            QVERIFY(label);
+            QCOMPARE(label->property("textFormat").toInt(), int(Qt::PlainText));
+            QCOMPARE(label->property("text").toString(), name);
+        }
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void archiveDeletesOnlyAfterASecondClick() {
+        Connected app;
+        app.service.edit("tasks", "T-1", {{"archivedAt", "2026-12-27T13:00:00Z"}});
+        QVERIFY(app.start());
+        Window w(app);
+        QVERIFY(w.isShown());
+        w.window->setProperty("viewMode", 3);
+        QTRY_VERIFY(item(w.window->contentItem(), "archiveDelete"));
+        auto *remove = item(w.window->contentItem(), "archiveDelete");
+        auto *confirmDelete = item(w.window->contentItem(), "archiveDeleteForever");
+        QVERIFY(confirmDelete);
+        QVERIFY(!confirmDelete->isVisible());
+        QMetaObject::invokeMethod(remove, "clicked");
+        QVERIFY(confirmDelete->isVisible());
+        QVERIFY(!remove->isVisible());
+        QTest::qWait(50);
+        QVERIFY(app.service.receivedOps.isEmpty());
+        QMetaObject::invokeMethod(confirmDelete, "clicked");
+        QTRY_COMPARE(app.service.receivedOps.size(), 1);
+        QCOMPARE(app.service.receivedOps.last().value("type").toString(), QString("task.delete"));
+        QTRY_VERIFY(app.backend.taskById("T-1").isEmpty());
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
 };
 
-QTEST_MAIN(TaskViewTests)
-#include "taskview-app_tests.moc"
+QTEST_MAIN(OmaTaskTests)
+#include "omatask-app_tests.moc"

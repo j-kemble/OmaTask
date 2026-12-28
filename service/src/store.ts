@@ -52,6 +52,8 @@ export interface ApplyOptions {
 export interface BoardStore {
   load(): Promise<Board>;
   snapshot(): Board;
+  /** `snapshot()` as JSON. The text that was saved, so that a change is turned into text once. */
+  snapshotText(): string;
   session(): Session;
   apply(op: BoardOpInput, actor: Actor, options?: ApplyOptions): Promise<OpResult>;
   applyMany(source: OpsSource, actor: Actor, options?: ApplyOptions): Promise<OpResult>;
@@ -141,8 +143,9 @@ function dropBadDates(board: Board): { board: Board; dropped: string[] } {
   return { board: { ...board, tasks }, dropped };
 }
 
-function serialize(board: Board): string {
-  return `${JSON.stringify(board)}\n`;
+/** The size of a board's file, which ends with a newline. */
+function fileBytes(json: string): number {
+  return Buffer.byteLength(json) + 1;
 }
 
 const KEPT_COMMENTS = 10;
@@ -184,7 +187,7 @@ function reduce(board: Board): { board: Board; removed: string[] } | null {
   for (const step of REDUCTIONS) {
     current = step.apply(current);
     removed.push(step.removed);
-    if (Buffer.byteLength(serialize(current)) <= LIMITS.boardBytes) {
+    if (fileBytes(JSON.stringify(current)) <= LIMITS.boardBytes) {
       return { board: current, removed };
     }
   }
@@ -221,6 +224,8 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   const getNewId = options.newId ?? (() => randomUUID());
 
   let board: Board = createDefaultBoard();
+  /** `board` as JSON. Null until there is a saved or loaded one. */
+  let boardJson: string | null = null;
   let queue: Promise<void> = Promise.resolve();
   let closed = false;
   let lock: Lock | null = null;
@@ -233,7 +238,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       try {
         listener(next, change);
       } catch (err) {
-        console.error("[taskview] board listener threw:", err);
+        console.error("[omatask] board listener threw:", err);
       }
     }
   }
@@ -247,6 +252,13 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     return result;
   }
 
+  /** Makes `next` the current board. `json` is its text. */
+  function adopt(next: Board, json: string): void {
+    board = next;
+    boardJson = json;
+    savedBytes = fileBytes(json);
+  }
+
   /**
    * Notes the revision beside the board before writing it. A board file that is older, or another
    * board, is a restored copy, in which task IDs given out since can name other tasks.
@@ -254,9 +266,8 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   async function write(next: Board, json: string): Promise<void> {
     await fs.mkdir(path.dirname(file), { recursive: true, mode: DIR_MODE });
     await fs.writeFile(revisionFile, `${next.id} ${next.revision}\n`, { mode: FILE_MODE });
-    await writeAtomic(file, json);
-    board = next;
-    savedBytes = Buffer.byteLength(json);
+    await writeAtomic(file, `${json}\n`);
+    adopt(next, json);
   }
 
   async function isRestoredCopy(loaded: Board): Promise<boolean> {
@@ -267,7 +278,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   }
 
   async function save(next: Board): Promise<Board> {
-    await write(next, serialize(next));
+    await write(next, JSON.stringify(next));
     return board;
   }
 
@@ -276,8 +287,9 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     // A new ID keeps changes meant for the newer board off this one.
     const id = loaded.id && !(await isRestoredCopy(loaded)) ? loaded.id : randomUUID();
     let next = { ...loaded, id };
+    const json = JSON.stringify(next);
     const notices: string[] = [];
-    if (Buffer.byteLength(serialize(next)) > LIMITS.boardBytes) {
+    if (fileBytes(json) > LIMITS.boardBytes) {
       const reduced = reduce(next);
       if (!reduced) return null;
       const backup = `${file}.full-${formatCorruptTimestamp(getNow())}`;
@@ -300,11 +312,11 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     const { columns } = next;
     for (const column of columns) next = matchColumnId(next, column.id, getNewId);
     if (notices.length === 0 && id === loaded.id && next.columns === columns) {
-      board = next;
-      savedBytes = Buffer.byteLength(serialize(next));
+      // Nothing above replaced `next`, so `json` is still its text.
+      adopt(next, json);
       return board;
     }
-    for (const notice of notices) console.warn(`[taskview] ${notice}`);
+    for (const notice of notices) console.warn(`[omatask] ${notice}`);
     const earlier = next.notice ? [next.notice] : [];
     return save({
       ...next,
@@ -321,7 +333,8 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       if (isErrnoException(err) && err.code === "ENOENT") {
         const first = (await options.firstBoard?.()) ?? null;
         // Without an ID it gets a new one, so that nothing meant for its source reaches it.
-        const usable = first && (await makeUsable({ ...first.board, id: "" }, serialize(first.board)));
+        const usable =
+          first && (await makeUsable({ ...first.board, id: "" }, `${JSON.stringify(first.board)}\n`));
         const saved = usable ?? (await save({ ...createDefaultBoard(), id: randomUUID() }));
         await first?.saved();
         return saved;
@@ -357,7 +370,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     await fs.copyFile(file, backup);
     await fs.chmod(backup, FILE_MODE);
     console.error(
-      `[taskview] Corrupt board file at ${file} (${corruptReason}). Copied to ${backup} and started with a default board.`,
+      `[omatask] Corrupt board file at ${file} (${corruptReason}). Copied to ${backup} and started with a default board.`,
     );
     return save({
       ...createDefaultBoard(),
@@ -377,6 +390,11 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
 
   function snapshot(): Board {
     return board;
+  }
+
+  function snapshotText(): string {
+    boardJson ??= JSON.stringify(board);
+    return boardJson;
   }
 
   function applyMany(
@@ -434,8 +452,8 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
         const forgotten = all.at(-REMEMBERED_MUTATIONS - 1)?.revision ?? current.forgotten;
         current = { ...current, applied, forgotten };
       }
-      const json = serialize(current);
-      const bytes = Buffer.byteLength(json);
+      const json = JSON.stringify(current);
+      const bytes = fileBytes(json);
       if (bytes > LIMITS.boardBytes && bytes > savedBytes) {
         throw new BoardError("The board is full. Delete archived tasks or notes to make room.");
       }
@@ -472,6 +490,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   return {
     load,
     snapshot,
+    snapshotText,
     session: () => session,
     apply,
     applyMany,

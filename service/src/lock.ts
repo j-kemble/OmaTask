@@ -50,7 +50,7 @@ export async function acquireLock(file: string, waitMs = 5000): Promise<Lock> {
     }
     if (Date.now() >= deadline) {
       throw new Error(
-        `Another Task View service is using ${file}. Stop one of them.`,
+        `Another OmaTask service is using ${file}. Stop one of them.`,
       );
     }
     await new Promise((resolve) => setTimeout(resolve, RETRY_MS));

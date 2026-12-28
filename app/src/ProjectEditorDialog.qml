@@ -15,8 +15,11 @@ Dialog {
 
     property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     property string editingId: ""
+    // The project whose deletion waits for a second click. It also leaves every task that has it.
+    property string confirmingId: ""
 
     onOpened: {
+        confirmingId = ""
         editingId = ""
         projNameField.text = ""
         projPathField.text = ""
@@ -45,6 +48,7 @@ Dialog {
             delegate: Rectangle {
                 id: projRow
                 required property var modelData
+                readonly property bool confirming: dlg.confirmingId === modelData.id
                 width: ListView.view.width
                 height: 42
                 radius: Math.min(6, theme.radius)
@@ -79,6 +83,7 @@ Dialog {
                     }
 
                     ToolButton {
+                        visible: !projRow.confirming
                         text: "✎"
                         enabled: backend.connected
                         implicitWidth: 26
@@ -94,13 +99,24 @@ Dialog {
                     }
 
                     ToolButton {
+                        visible: !projRow.confirming
                         text: "×"
                         enabled: backend.connected
                         implicitWidth: 26
                         implicitHeight: 26
                         padding: 0
                         focusPolicy: Qt.NoFocus
+                        onClicked: dlg.confirmingId = projRow.modelData.id
+                    }
+                    Button {
+                        visible: projRow.confirming
+                        text: qsTr("Confirm delete")
+                        enabled: backend.connected
+                        implicitHeight: 34
+                        focusPolicy: Qt.NoFocus
+                        Material.roundedScale: theme.radius
                         onClicked: {
+                            dlg.confirmingId = ""
                             if (dlg.editingId === projRow.modelData.id) {
                                 dlg.editingId = ""
                                 projNameField.text = ""
@@ -108,6 +124,15 @@ Dialog {
                             }
                             backend.deleteProject(projRow.modelData.id)
                         }
+                    }
+                    Button {
+                        visible: projRow.confirming
+                        text: qsTr("Cancel")
+                        flat: true
+                        implicitHeight: 34
+                        focusPolicy: Qt.NoFocus
+                        Material.roundedScale: theme.radius
+                        onClicked: dlg.confirmingId = ""
                     }
                 }
             }

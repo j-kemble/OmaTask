@@ -17,7 +17,6 @@ export const commandRequestSchema = z.object({
     cwd: z.string(),
   }),
 });
-export type CommandRequest = z.input<typeof commandRequestSchema>;
 
 interface JsonSchema {
   type?: string | string[];
@@ -67,7 +66,7 @@ export function fitArguments(
   for (const [given, value] of Object.entries(args)) {
     const key = Object.keys(properties).find((candidate) => plain(candidate) === plain(given));
     if (key === undefined) {
-      throw new Error(`Unknown option --${given}. See: taskview-cli help ${name}`);
+      throw new Error(`Unknown option --${given}. See: omatask help ${name}`);
     }
     const property = properties[key]!;
     const values = [value].flat();
@@ -129,8 +128,8 @@ function helpFor(command: Command): string {
     const value = hint.length > 60 ? "TEXT" : hint;
     return `  --${flag} ${value}${required}\n      ${property.description ?? ""}`;
   });
-  const many = command.name === "create" ? `\n\nSeveral at once, all or none:\n  taskview-cli create '{"tasks":[{"title":"..."},{"title":"..."}]}'` : "";
-  const usage = ["taskview-cli", command.name, POSITIONAL[command.name], "[options]"].filter(Boolean);
+  const many = command.name === "create" ? `\n\nSeveral at once, all or none:\n  omatask create '{"tasks":[{"title":"..."},{"title":"..."}]}'` : "";
+  const usage = ["omatask", command.name, POSITIONAL[command.name], "[options]"].filter(Boolean);
   return `${usage.join(" ")}\n\n${command.description}\n\nOptions:\n${options.join("\n")}${many}`;
 }
 
@@ -163,7 +162,7 @@ export async function runCommand(
   }
   const command = commands.find((candidate) => candidate.name === request.command);
   if (!command) {
-    return { isError: true, text: `Unknown command "${request.command}". See: taskview-cli help` };
+    return { isError: true, text: `Unknown command "${request.command}". See: omatask help` };
   }
   let input = request.input;
   if (!input) {

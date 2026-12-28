@@ -1,14 +1,20 @@
 #!/bin/sh
-# Removes the service and the command. The board stays, in ~/.local/share/taskview.
+# Removes the service and the command. The board stays, in ~/.local/share/omatask.
 set -eu
-lib=$HOME/.local/lib/taskview
-systemctl --user disable --now taskview.service 2>/dev/null || true
-rm -f "$HOME/.config/systemd/user/taskview.service"
+lib=$HOME/.local/lib/omatask
+systemctl --user disable --now omatask.service 2>/dev/null || true
+rm -f "$HOME/.config/systemd/user/omatask.service"
 systemctl --user daemon-reload
-for name in "$HOME/.local/bin/taskview-cli" \
-  "$HOME/.claude/skills/taskview-app" "$HOME/.agents/skills/taskview-app"; do
+for name in "$HOME/.local/bin/omatask" \
+  "$HOME/.claude/skills/omatask" \
+  "$HOME/.agents/skills/omatask" \
+  "$HOME/.codex/skills/omatask" \
+  "$HOME/.config/opencode/skills/omatask" \
+  "$HOME/.gemini/config/skills/omatask" \
+  "$HOME/.hermes/skills/omatask" \
+  "$HOME/.pi/agent/skills/omatask"; do
   # Only links that lead here.
   case $(readlink "$name" 2>/dev/null || true) in "$lib"/*) rm -f "$name" ;; esac
 done
 rm -rf "$lib"
-echo "Removed. The board is still in ${XDG_DATA_HOME:-$HOME/.local/share}/taskview"
+echo "Removed. The board is still in ${XDG_DATA_HOME:-$HOME/.local/share}/omatask"

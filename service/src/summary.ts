@@ -15,19 +15,29 @@ export function localDate(now = new Date()): string {
 }
 
 export function summarize(board: Board, today: string): Summary {
-  const tasks = board.tasks.filter((task) => !task.archivedAt);
-  const open = tasks.filter((task) => !task.completedAt);
+  const columnCounts = new Map<string, number>();
+  let open = 0;
+  let overdue = 0;
+  let dueToday = 0;
+  for (const task of board.tasks) {
+    if (task.archivedAt) continue;
+    columnCounts.set(task.columnId, (columnCounts.get(task.columnId) ?? 0) + 1);
+    if (task.completedAt) continue;
+    open += 1;
+    if (task.dueDate === today) dueToday += 1;
+    else if (task.dueDate !== null && task.dueDate < today) overdue += 1;
+  }
   return {
     revision: board.revision,
-    open: open.length,
-    overdue: open.filter((task) => task.dueDate !== null && task.dueDate < today).length,
-    dueToday: open.filter((task) => task.dueDate === today).length,
+    open,
+    overdue,
+    dueToday,
     columns: board.columns.map(({ id, name, tone, done }) => ({
       id,
       name,
       tone,
       done,
-      count: tasks.filter((task) => task.columnId === id).length,
+      count: columnCounts.get(id) ?? 0,
     })),
   };
 }

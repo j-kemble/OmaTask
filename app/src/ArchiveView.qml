@@ -7,6 +7,8 @@ Item {
     id: archiveRoot
 
     required property var hostWindow
+    // The task whose deletion waits for a second click.
+    property string confirmingId: ""
     readonly property var items: {
         const _rev = backend.revision
         return backend.archivedTasks(
@@ -30,6 +32,7 @@ Item {
         delegate: Rectangle {
             id: row
             required property var modelData
+            readonly property bool confirming: archiveRoot.confirmingId === modelData.id
             width: ListView.view.width
             implicitHeight: 48
             radius: Math.min(6, theme.radius)
@@ -76,6 +79,7 @@ Item {
                 }
 
                 Button {
+                    visible: !row.confirming
                     text: qsTr("Restore")
                     flat: true
                     enabled: backend.connected
@@ -85,12 +89,36 @@ Item {
                 }
 
                 Button {
+                    visible: !row.confirming
+                    objectName: "archiveDelete"
                     text: qsTr("Delete")
                     flat: true
                     enabled: backend.connected
                     focusPolicy: Qt.NoFocus
                     Material.roundedScale: theme.radius
-                    onClicked: backend.deleteTasks([row.modelData.id])
+                    onClicked: archiveRoot.confirmingId = row.modelData.id
+                }
+
+                // Cancel takes the place of Delete, so that a double click there deletes nothing.
+                Button {
+                    visible: row.confirming
+                    objectName: "archiveDeleteForever"
+                    text: qsTr("Delete forever")
+                    enabled: backend.connected
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: {
+                        archiveRoot.confirmingId = ""
+                        backend.deleteTasks([row.modelData.id])
+                    }
+                }
+                Button {
+                    visible: row.confirming
+                    text: qsTr("Cancel")
+                    flat: true
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: archiveRoot.confirmingId = ""
                 }
             }
         }

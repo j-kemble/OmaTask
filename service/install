@@ -1,22 +1,22 @@
 #!/bin/sh
-# Installs the service, the `taskview-cli` command and the agent skill for this user, or updates
+# Installs the service, the `omatask` command and the agent skill for this user, or updates
 # them. The Task View plugin of Paseo is separate software, and nothing of it is touched.
 set -eu
 service=$(cd "$(dirname -- "$(readlink -f -- "$0")")" && pwd)
 root=$(dirname "$service")
-lib=$HOME/.local/lib/taskview
+lib=$HOME/.local/lib/omatask
 [ -x /usr/bin/node ] || { echo "Install Node first: sudo pacman -S nodejs" >&2; exit 1; }
 /usr/bin/node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 24 ? 0 : 1)' ||
   { echo "Node 24 or later is needed: sudo pacman -Syu nodejs" >&2; exit 1; }
 
 # The tests build once for all of them.
-[ -n "${TASKVIEW_NO_BUILD:-}" ] || "$service/bin/build"
+[ -n "${OMATASK_NO_BUILD:-}" ] || "$service/bin/build"
 mkdir -p "$lib" "$HOME/.local/bin" "$HOME/.config/systemd/user"
-install -m 755 "$service/dist/taskview-service.mjs" "$service/dist/taskview.mjs" "$lib/"
+install -m 755 "$service/dist/omatask-service.mjs" "$service/dist/omatask.mjs" "$lib/"
 install -m 644 "$root/API.md" "$lib/"
 rm -rf "$lib/skill"
-cp -r "$root/skills/taskview-app" "$lib/skill"
-install -m 644 "$service/systemd/taskview.service" "$HOME/.config/systemd/user/taskview.service"
+cp -r "$root/skills/omatask" "$lib/skill"
+install -m 644 "$service/systemd/omatask.service" "$HOME/.config/systemd/user/omatask.service"
 
 # link TARGET NAME: makes the link, unless something of someone else's has the name.
 link() {
@@ -26,17 +26,25 @@ link() {
   mkdir -p "$(dirname -- "$2")"
   ln -sfn "$1" "$2"
 }
-link "$lib/taskview.mjs" "$HOME/.local/bin/taskview-cli"
+link "$lib/omatask.mjs" "$HOME/.local/bin/omatask"
 for skills in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
-  link "$lib/skill" "$skills/taskview-app"
+  link "$lib/skill" "$skills/omatask"
+done
+for skills in \
+  "$HOME/.codex/skills" \
+  "$HOME/.config/opencode/skills" \
+  "$HOME/.gemini/config/skills" \
+  "$HOME/.hermes/skills" \
+  "$HOME/.pi/agent/skills"; do
+  [ -d "$skills" ] && link "$lib/skill" "$skills/omatask"
 done
 
 systemctl --user daemon-reload
-systemctl --user enable --quiet taskview.service
-systemctl --user restart taskview.service
+systemctl --user enable --quiet omatask.service
+systemctl --user restart omatask.service
 tries=0
-until "$lib/taskview.mjs" status 2>/dev/null; do
+until "$lib/omatask.mjs" status 2>/dev/null; do
   tries=$((tries + 1))
-  [ "$tries" -lt 20 ] || { echo "The service did not start: journalctl --user -u taskview" >&2; exit 1; }
+  [ "$tries" -lt 20 ] || { echo "The service did not start: journalctl --user -u omatask" >&2; exit 1; }
   sleep 0.25
 done

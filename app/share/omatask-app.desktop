@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=Task View
-Name[da]=Task View
+Name=OmaTask
+Name[da]=OmaTask
 Comment=Shared Kanban board, task list, and notes for you and your agents
 Comment[da]=Delt Kanban-tavle, opgaveliste og noter til dig og dine agenter
-Exec=taskview-app
-Icon=taskview-app
+Exec=omatask-app
+Icon=omatask-app
 Terminal=false
 Categories=Utility;Office;
-StartupWMClass=taskview-app
+StartupWMClass=omatask-app

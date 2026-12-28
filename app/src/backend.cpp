@@ -48,6 +48,11 @@ QJsonValue projectForId(const QVariantList &projects, const QString &projectId) 
     return QJsonValue::Null;
 }
 
+/** What the service will store for the text in an editor. It trims the titles of tasks only. */
+QString wantedText(const QString &kind, const QString &field, const QString &text) {
+    return kind == "task" && field == "title" ? text.trimmed() : text;
+}
+
 } // namespace
 
 Backend::Backend(QObject *parent) : QObject(parent) {
@@ -126,10 +131,8 @@ void Backend::loadBoardObject(const QJsonObject &board, const QJsonObject &sessi
 
     m_boardId = incomingId;
     m_revision = incomingRev;
-    if (!incomingSession.isEmpty()) {
+    if (!incomingSession.isEmpty())
         m_sessionId = incomingSession;
-        m_sessionLoadedRevision = session.value("loadedRevision").toInt(0);
-    }
     m_notice = board.value("notice").isNull() ? QString() : board.value("notice").toString();
 
     m_columns = board.value("columns").toArray().toVariantList();
@@ -157,6 +160,8 @@ void Backend::loadBoardObject(const QJsonObject &board, const QJsonObject &sessi
             emit highlightedChanged();
         }
     }
+
+    settleDrafts();
 }
 
 void Backend::holdBoard(bool hold) {
@@ -177,12 +182,15 @@ void Backend::holdBoard(bool hold) {
 
 void Backend::recomputeDerived() {
     int open = 0;
-    int archived = 0;
     QSet<QString> labelSet;
     QHash<QString, QVariantMap> actorMap;
 
     const QVariantMap userActor{{"kind", "user"}, {"name", tr("You")}};
     actorMap.insert("user", userActor);
+    m_tasksById.clear();
+    m_tasksById.reserve(m_tasks.size());
+    m_activeTasksByColumn.clear();
+    m_archivedTasks.clear();
 
     auto collectActor = [&actorMap](const QVariantMap &actor) {
         if (actor.isEmpty() || actor.value("name").toString().isEmpty())
@@ -196,10 +204,14 @@ void Backend::recomputeDerived() {
         const QVariantMap task = tv.toMap();
         const bool isArchived = !task.value("archivedAt").isNull() && !task.value("archivedAt").toString().isEmpty();
         const bool isDone = !task.value("completedAt").isNull() && !task.value("completedAt").toString().isEmpty();
-        if (isArchived)
-            ++archived;
-        else if (!isDone)
-            ++open;
+        m_tasksById.insert(task.value("id").toString(), task);
+        if (isArchived) {
+            m_archivedTasks << tv;
+        } else {
+            m_activeTasksByColumn[task.value("columnId").toString()] << tv;
+            if (!isDone)
+                ++open;
+        }
 
         for (const QVariant &lv : task.value("labels").toList())
             if (const QString s = lv.toString(); !s.isEmpty())
@@ -212,7 +224,6 @@ void Backend::recomputeDerived() {
     }
 
     m_openCount = open;
-    m_archivedCount = archived;
     m_allLabels = labelSet.values();
     std::sort(m_allLabels.begin(), m_allLabels.end(),
               [](const QString &a, const QString &b) { return a.compare(b, Qt::CaseInsensitive) < 0; });
@@ -316,12 +327,11 @@ QVariantList Backend::tasksForColumn(const QString &columnId, const QString &que
     const QString resolved = findColumnId(columnId);
     const QString target = resolved.isEmpty() ? columnId : resolved;
     QVariantList result;
-    for (const QVariant &tv : m_tasks) {
+    const auto column = m_activeTasksByColumn.constFind(target);
+    if (column == m_activeTasksByColumn.cend())
+        return result;
+    for (const QVariant &tv : column.value()) {
         const QVariantMap task = tv.toMap();
-        if (!task.value("archivedAt").isNull() && !task.value("archivedAt").toString().isEmpty())
-            continue;
-        if (task.value("columnId").toString() != target)
-            continue;
         if (taskMatchesFilters(task, query, projectId, assigneeKey, priorityIds, labels))
             result << task;
     }
@@ -332,10 +342,8 @@ QVariantList Backend::archivedTasks(const QString &query, const QString &project
                                     const QString &assigneeKey, const QStringList &priorityIds,
                                     const QStringList &labels) const {
     QVariantList result;
-    for (const QVariant &tv : m_tasks) {
+    for (const QVariant &tv : m_archivedTasks) {
         const QVariantMap task = tv.toMap();
-        if (task.value("archivedAt").isNull() || task.value("archivedAt").toString().isEmpty())
-            continue;
         if (taskMatchesFilters(task, query, projectId, assigneeKey, priorityIds, labels))
             result << task;
     }
@@ -343,12 +351,7 @@ QVariantList Backend::archivedTasks(const QString &query, const QString &project
 }
 
 QVariantMap Backend::taskById(const QString &taskId) const {
-    for (const QVariant &tv : m_tasks) {
-        const QVariantMap task = tv.toMap();
-        if (task.value("id").toString() == taskId)
-            return task;
-    }
-    return {};
+    return m_tasksById.value(taskId);
 }
 
 QVariantMap Backend::columnById(const QString &columnId) const {
@@ -440,10 +443,6 @@ bool Backend::canToggleDone(const QString &taskId) const {
             return true;
     }
     return false;
-}
-
-bool Backend::isHighlighted(const QString &id) const {
-    return m_highlightedIds.contains(id);
 }
 
 QColor Backend::toneColor(const QString &tone, bool light, const QVariantMap &themeColors) const {
@@ -564,7 +563,8 @@ QString Backend::addDaysToToday(int days) const {
 void Backend::copyToClipboard(const QString &text) {
     if (auto *cb = QGuiApplication::clipboard()) {
         cb->setText(text);
-        showToast(tr("Copied %1").arg(text), false);
+        const QString line = text.simplified();
+        showToast(tr("Copied %1").arg(line.size() > 60 ? line.left(60) + QChar(0x2026) : line), false);
     }
 }
 
@@ -589,9 +589,9 @@ QJsonObject Backend::buildOrigin(const QStringList &targetIds) const {
 void Backend::applyOp(const QJsonObject &op, const QStringList &targetIds,
                       std::function<void(bool, const QJsonObject &, const QString &, const QString &)> onDone) {
     if (!m_connected) {
-        showToast(tr("The Task View service is not running."), true);
+        showToast(tr("The OmaTask service is not running."), true);
         if (onDone)
-            onDone(false, {}, "disconnected", tr("The Task View service is not running."));
+            onDone(false, {}, "disconnected", tr("The OmaTask service is not running."));
         return;
     }
     QJsonObject params{{"op", op}};
@@ -616,12 +616,324 @@ void Backend::applyOp(const QJsonObject &op, const QStringList &targetIds,
         });
 }
 
-void Backend::createTask(const QString &title, const QString &columnId, const QString &description,
-                         const QString &priority, const QString &projectId, const QString &dueDate,
-                         const QStringList &labels, const QVariant &placement) {
+QString Backend::createdAt(const QString &kind, const QString &id) const {
+    return (kind == "note" ? noteById(id) : taskById(id)).value("createdAt").toString();
+}
+
+QString Backend::itemKey(const QString &kind, const QString &id) const {
+    return QStringList{m_boardId, kind, id, createdAt(kind, id)}.join('\n');
+}
+
+int Backend::currentDraftIndex(const QString &kind, const QString &id, const QString &field) const {
+    for (int i = 0; i < m_drafts.size(); ++i) {
+        const Draft &draft = m_drafts[i];
+        if (draft.id == id && draft.field == field && draft.kind == kind && draft.boardId == m_boardId
+            && draft.createdAt == createdAt(kind, id))
+            return i;
+    }
+    return -1;
+}
+
+Backend::Draft *Backend::currentDraft(const QString &kind, const QString &id, const QString &field) {
+    const int index = currentDraftIndex(kind, id, field);
+    return index < 0 ? nullptr : &m_drafts[index];
+}
+
+Backend::Draft *Backend::findDraft(int number) {
+    for (Draft &draft : m_drafts) {
+        if (draft.number == number)
+            return &draft;
+    }
+    return nullptr;
+}
+
+Backend::Draft *Backend::addDraft(const QString &kind, const QString &id, const QString &field,
+                                  const QString &text, const QString &base) {
+    Draft draft;
+    draft.number = ++m_lastDraft;
+    draft.kind = kind;
+    draft.id = id;
+    draft.field = field;
+    draft.boardId = m_boardId;
+    draft.createdAt = createdAt(kind, id);
+    draft.text = text;
+    draft.base = base;
+    m_drafts.append(draft);
+    return &m_drafts.last();
+}
+
+void Backend::removeDraft(int number) {
+    m_drafts.removeIf([number](const Draft &draft) { return draft.number == number; });
+}
+
+/**
+ * The text on the board as far as this app knows, or nothing when the task or note is gone, also when
+ * another one has its ID.
+ */
+std::optional<QString> Backend::savedText(const Draft &draft) const {
+    const QVariantMap item = draft.kind == "note" ? noteById(draft.id) : taskById(draft.id);
+    if (item.isEmpty() || draft.boardId != m_boardId || draft.createdAt != item.value("createdAt").toString())
+        return std::nullopt;
+    return draft.field == "comment" ? QString() : item.value(draft.field).toString();
+}
+
+QVariantMap Backend::draft(const QString &kind, const QString &id, const QString &field) const {
+    const int index = currentDraftIndex(kind, id, field);
+    if (index < 0)
+        return {};
+    const Draft &draft = m_drafts[index];
+    return QVariantMap{{"text", draft.text},
+                       {"base", draft.base},
+                       {"error", draft.error},
+                       {"saving", draft.attempt != 0}};
+}
+
+void Backend::stashDraft(const QString &kind, const QString &id, const QString &field, const QString &text,
+                         const QString &base) {
+    if (id.isEmpty())
+        return;
+    if (Draft *draft = currentDraft(kind, id, field)) {
+        draft->text = text;
+        if (draft->attempt || text != draft->base)
+            return;
+        removeDraft(draft->number);
+    } else {
+        if (text == base)
+            return;
+        addDraft(kind, id, field, text, base);
+    }
+    emit draftsChanged();
+    updateConflict();
+}
+
+void Backend::saveDraft(const QString &kind, const QString &id, const QString &field, const QString &text,
+                        const QString &base) {
+    if (id.isEmpty())
+        return;
+    const QString wanted = wantedText(kind, field, text);
+    Draft *draft = currentDraft(kind, id, field);
+    if (!draft) {
+        if (wanted == base) {
+            emit draftSaved(kind, id, field, base);
+            return;
+        }
+        draft = addDraft(kind, id, field, text, base);
+    }
+    draft->text = text;
+    draft->wanted = wanted;
+    // The save under way, or the user's answer about the conflict, is followed by this one.
+    if (draft->attempt)
+        return;
+    if (draft->conflict)
+        updateConflict();
+    else if (wanted == draft->base)
+        draftIsSaved(draft->number, wanted);
+    else
+        sendDraft(draft->number);
+}
+
+void Backend::discardDraft(const QString &kind, const QString &id, const QString &field) {
+    const Draft *draft = currentDraft(kind, id, field);
+    if (!draft)
+        return;
+    removeDraft(draft->number);
+    emit draftsChanged();
+    updateConflict();
+}
+
+void Backend::sendComment(const QString &taskId) {
+    Draft *draft = currentDraft("task", taskId, "comment");
+    if (!draft || draft->attempt || draft->text.trimmed().isEmpty() || !savedText(*draft))
+        return;
+    draft->wanted = draft->text.trimmed();
+    draft->text.clear();
+    sendDraft(draft->number);
+}
+
+void Backend::sendDraft(int number) {
+    Draft *draft = findDraft(number);
+    // The board now can have something else under this ID.
+    if (!draft || draft->attempt || !draft->wanted || !savedText(*draft))
+        return;
+    const QString kind = draft->kind, id = draft->id, field = draft->field;
+    const int attempt = ++m_lastAttempt;
+    draft->attempt = attempt;
+    draft->sent = *draft->wanted;
+    draft->offline = draft->refused = draft->conflict = false;
+    draft->error.clear();
+
+    QJsonObject op;
+    if (field == "comment") {
+        op = QJsonObject{{"type", "comment.add"}, {"taskId", id}, {"body", draft->sent}};
+    } else {
+        const QJsonObject text{{field, draft->sent}};
+        const QJsonObject expect{{field, draft->base}};
+        op = kind == "note" ? QJsonObject{{"type", "note.update"}, {"noteId", id}, {field, draft->sent}, {"expect", expect}}
+                            : QJsonObject{{"type", "task.update"}, {"taskId", id}, {"fields", text}, {"expect", expect}};
+    }
+    // Before the signal, so that the origin names the board and item that were just checked.
+    applyOp(op, {id},
+            [this, number, attempt](bool ok, const QJsonObject &result, const QString &code,
+                                    const QString &message) {
+                finishDraft(number, attempt, ok, result.value("revision").toInt(), code, message);
+            });
+    emit draftsChanged();
+}
+
+void Backend::finishDraft(int number, int attempt, bool ok, int revision, const QString &code,
+                          const QString &message) {
+    Draft *draft = findDraft(number);
+    // Discarded meanwhile.
+    if (!draft || draft->attempt != attempt)
+        return;
+    const QString kind = draft->kind, id = draft->id, field = draft->field;
+    if (ok) {
+        const QString sent = draft->sent;
+        if (field != "comment" && savedText(*draft))
+            patchSavedText(kind, id, field, sent, revision);
+        draftIsSaved(number, sent);
+        return;
+    }
+    draft->attempt = 0;
+    draft->error = message.isEmpty() ? tr("The OmaTask service is not running.") : message;
+    draft->offline = code == "disconnected";
+    draft->refused = code == "refused";
+    if (field == "comment") {
+        draft->text = draft->text.isEmpty() ? draft->sent : draft->sent + ' ' + draft->text;
+        draft->wanted.reset();
+    }
+    if (draft->refused) {
+        judgeRefusal(number);
+        draft = findDraft(number);
+        if (!draft || !draft->refused)
+            return; // The same text was saved already.
+    }
+    // The editor with this ID can be that of another task or note by now.
+    const bool shown = savedText(*draft).has_value();
+    emit draftsChanged();
+    if (shown)
+        emit draftFailed(kind, id, field);
+    updateConflict();
+}
+
+/** The board has `saved`. What was typed since then stays a draft, and is sent if it was to be saved. */
+void Backend::draftIsSaved(int number, const QString &saved) {
+    Draft *draft = findDraft(number);
+    if (!draft)
+        return;
+    const QString kind = draft->kind, id = draft->id, field = draft->field;
+    const bool shown = savedText(*draft).has_value();
+    draft->attempt = 0;
+    draft->offline = draft->refused = draft->conflict = false;
+    draft->error.clear();
+    if (field != "comment")
+        draft->base = saved;
+    if (draft->wanted == saved)
+        draft->wanted.reset();
+    if (!draft->wanted && wantedText(kind, field, draft->text) == draft->base)
+        removeDraft(number);
+    emit draftsChanged();
+    if (shown)
+        emit draftSaved(kind, id, field, saved);
+    sendDraft(number);
+    updateConflict();
+}
+
+/**
+ * The service refuses a text that is too long as well as one whose saved version changed. Only the
+ * second is a conflict. The board that shows it can arrive after the refusal, so this runs again then.
+ */
+void Backend::judgeRefusal(int number) {
+    Draft *draft = findDraft(number);
+    if (!draft)
+        return;
+    const std::optional<QString> saved = savedText(*draft);
+    if (saved && draft->wanted && *saved == *draft->wanted) {
+        draftIsSaved(number, *saved);
+        return;
+    }
+    draft->conflict = !saved || (draft->field != "comment" && *saved != draft->base);
+}
+
+/** Looks at the drafts again now that there is another board. */
+void Backend::settleDrafts() {
+    if (m_drafts.isEmpty())
+        return;
+    const QList<Draft> before = m_drafts;
+    for (const Draft &old : before) {
+        Draft *draft = findDraft(old.number);
+        if (!draft || draft->attempt || (m_deleting.contains(old.id) && old.boardId == m_boardId))
+            continue;
+        if (!savedText(*draft))
+            draft->conflict = true;
+        else if (draft->offline && draft->wanted && m_connected)
+            sendDraft(old.number);
+        else if (draft->refused || draft->conflict)
+            judgeRefusal(old.number);
+    }
+    updateConflict();
+}
+
+void Backend::updateConflict() {
+    QVariantMap next;
+    m_conflictDraft = 0;
+    for (const Draft &draft : std::as_const(m_drafts)) {
+        if (!draft.conflict)
+            continue;
+        const std::optional<QString> saved = savedText(draft);
+        m_conflictDraft = draft.number;
+        next = QVariantMap{{"kind", draft.kind},
+                           {"id", draft.id},
+                           {"field", draft.field},
+                           {"localValue", saved ? draft.wanted.value_or(draft.text) : draft.text},
+                           {"remoteValue", saved.value_or(QString())},
+                           {"missing", !saved},
+                           {"message", saved ? draft.error : tr("This item was deleted while you were editing it.")}};
+        break;
+    }
+    if (next == m_conflict)
+        return;
+    m_conflict = next;
+    emit conflictChanged();
+}
+
+/**
+ * Shows a saved text without waiting for the board that has it. Until then an editor would see the
+ * old text on the board and take it for someone else's change.
+ */
+void Backend::patchSavedText(const QString &kind, const QString &id, const QString &field, const QString &text,
+                             int revision) {
+    if (revision <= m_revision)
+        return;
+    auto patch = [&](QVariantList &items) {
+        for (QVariant &item : items) {
+            QVariantMap values = item.toMap();
+            if (values.value("id").toString() != id)
+                continue;
+            values.insert(field, text);
+            item = values;
+            return true;
+        }
+        return false;
+    };
+    if (kind == "note") {
+        if (!patch(m_notes))
+            return;
+    } else {
+        patch(m_serverTasks);
+        if (!patch(m_tasks))
+            return;
+        recomputeDerived();
+    }
+    emit boardChanged();
+}
+
+int Backend::createTask(const QString &title, const QString &columnId, const QString &description,
+                        const QString &priority, const QString &projectId, const QString &dueDate,
+                        const QStringList &labels, const QVariant &placement) {
     const QString clean = title.trimmed();
     if (clean.isEmpty())
-        return;
+        return 0;
     QJsonObject fields{{"title", clean}};
     if (!description.isEmpty())
         fields.insert("description", description);
@@ -638,16 +950,17 @@ void Backend::createTask(const QString &title, const QString &columnId, const QS
     if (!columnId.isEmpty())
         op.insert("columnId", columnId);
 
-    applyOp(op, {}, [this](bool ok, const QJsonObject &res, const QString &, const QString &) {
-        if (ok) {
-            const QJsonArray ids = res.value("taskIds").toArray();
-            if (!ids.isEmpty())
-                emit taskCreated(ids.first().toString());
-        }
+    const int token = ++m_lastCreate;
+    applyOp(op, {}, [this, token](bool ok, const QJsonObject &, const QString &, const QString &message) {
+        // Queued: without a connection this runs before the caller has the token.
+        QMetaObject::invokeMethod(
+            this, [this, token, ok, message] { emit taskCreateFinished(token, ok, message); },
+            Qt::QueuedConnection);
     });
+    return token;
 }
 
-void Backend::updateTaskFields(const QString &taskId, const QVariantMap &fields, const QVariantMap &expect) {
+void Backend::updateTaskFields(const QString &taskId, const QVariantMap &fields) {
     if (taskId.isEmpty() || fields.isEmpty())
         return;
     QJsonObject jsonFields;
@@ -664,25 +977,7 @@ void Backend::updateTaskFields(const QString &taskId, const QVariantMap &fields,
             jsonFields.insert(it.key(), QJsonValue::fromVariant(it.value()));
         }
     }
-    QJsonObject op{{"type", "task.update"}, {"taskId", taskId}, {"fields", jsonFields}};
-    if (!expect.isEmpty())
-        op.insert("expect", QJsonObject::fromVariantMap(expect));
-
-    applyOp(op, {taskId},
-            [this, taskId, fields, expect](bool ok, const QJsonObject &, const QString &code,
-                                           const QString &msg) {
-                if (!ok && code == "refused" && !expect.isEmpty()) {
-                    const QString field = expect.keys().first();
-                    const QVariantMap latest = taskById(taskId);
-                    m_conflict = QVariantMap{{"kind", "task"},
-                                             {"id", taskId},
-                                             {"field", field},
-                                             {"localValue", fields.value(field).toString()},
-                                             {"remoteValue", latest.value(field).toString()},
-                                             {"message", msg}};
-                    emit conflictChanged();
-                }
-            });
+    applyOp(QJsonObject{{"type", "task.update"}, {"taskId", taskId}, {"fields", jsonFields}}, {taskId});
 }
 
 void Backend::updateTaskLabels(const QString &taskId, const QStringList &addLabels,
@@ -806,15 +1101,23 @@ void Backend::restoreTasks(const QStringList &taskIds) {
 
 void Backend::deleteTasks(const QStringList &taskIds) {
     if (!taskIds.isEmpty())
-        applyOp(QJsonObject{{"type", "task.delete"}, {"taskIds", QJsonArray::fromStringList(taskIds)}},
-                taskIds);
+        applyDelete(QJsonObject{{"type", "task.delete"}, {"taskIds", QJsonArray::fromStringList(taskIds)}},
+                    taskIds);
 }
 
-void Backend::addComment(const QString &taskId, const QString &body) {
-    const QString trimmed = body.trimmed();
-    if (taskId.isEmpty() || trimmed.isEmpty())
-        return;
-    applyOp(QJsonObject{{"type", "comment.add"}, {"taskId", taskId}, {"body", trimmed}}, {taskId});
+/** Drafts go with the items the user deletes, and stay when the service refuses. */
+void Backend::applyDelete(const QJsonObject &op, const QStringList &ids) {
+    for (const QString &id : ids)
+        m_deleting.insert(id);
+    applyOp(op, ids, [this, ids, boardId = m_boardId](bool ok, const QJsonObject &, const QString &, const QString &) {
+        for (const QString &id : ids)
+            m_deleting.remove(id);
+        const auto belongs = [&](const Draft &draft) { return draft.boardId == boardId && ids.contains(draft.id); };
+        if (ok && m_drafts.removeIf(belongs) > 0)
+            emit draftsChanged();
+        settleDrafts();
+        updateConflict();
+    });
 }
 
 void Backend::deleteComment(const QString &taskId, const QString &commentId) {
@@ -962,40 +1265,10 @@ void Backend::createNote(const QString &title, const QString &body) {
             });
 }
 
-void Backend::updateNote(const QString &noteId, const QVariant &title, const QVariant &body,
-                         const QVariantMap &expect) {
-    if (noteId.isEmpty())
-        return;
-    QJsonObject op{{"type", "note.update"}, {"noteId", noteId}};
-    if (title.isValid() && !title.isNull())
-        op.insert("title", title.toString());
-    if (body.isValid() && !body.isNull())
-        op.insert("body", body.toString());
-    if (!expect.isEmpty())
-        op.insert("expect", QJsonObject::fromVariantMap(expect));
-
-    applyOp(op, {noteId},
-            [this, noteId, title, body, expect](bool ok, const QJsonObject &, const QString &code,
-                                                const QString &msg) {
-                if (!ok && code == "refused" && !expect.isEmpty()) {
-                    const QString field = expect.keys().first();
-                    const QVariantMap latest = noteById(noteId);
-                    const QString localVal = field == "title" ? title.toString() : body.toString();
-                    m_conflict = QVariantMap{{"kind", "note"},
-                                             {"id", noteId},
-                                             {"field", field},
-                                             {"localValue", localVal},
-                                             {"remoteValue", latest.value(field).toString()},
-                                             {"message", msg}};
-                    emit conflictChanged();
-                }
-            });
-}
-
 void Backend::deleteNote(const QString &noteId) {
     if (noteId.isEmpty())
         return;
-    applyOp(QJsonObject{{"type", "note.delete"}, {"noteId", noteId}}, {noteId});
+    applyDelete(QJsonObject{{"type", "note.delete"}, {"noteId", noteId}}, {noteId});
 }
 
 void Backend::dismissNotice() {
@@ -1020,29 +1293,31 @@ void Backend::dismissToast() {
 }
 
 void Backend::clearConflict() {
-    if (m_conflict.isEmpty())
+    const Draft *draft = findDraft(m_conflictDraft);
+    if (!draft)
         return;
-    m_conflict.clear();
-    emit conflictChanged();
+    const Draft dropped = *draft;
+    const bool shown = savedText(dropped).has_value();
+    removeDraft(dropped.number);
+    emit draftsChanged();
+    if (shown)
+        emit draftDiscarded(dropped.kind, dropped.id, dropped.field);
+    updateConflict();
 }
 
 void Backend::resolveConflictKeepMine() {
-    if (m_conflict.isEmpty())
+    Draft *draft = findDraft(m_conflictDraft);
+    if (!draft)
         return;
-    const QVariantMap c = m_conflict;
-    clearConflict();
-    const QString kind = c.value("kind").toString();
-    const QString id = c.value("id").toString();
-    const QString field = c.value("field").toString();
-    const QString localVal = c.value("localValue").toString();
-    if (kind == "task") {
-        updateTaskFields(id, QVariantMap{{field, localVal}}, {});
-    } else if (kind == "note") {
-        if (field == "title")
-            updateNote(id, localVal, QVariant(), {});
-        else
-            updateNote(id, QVariant(), localVal, {});
-    }
+    const std::optional<QString> saved = savedText(*draft);
+    if (!saved)
+        return;
+    // Still guarded, by the version that the user has just seen.
+    draft->base = *saved;
+    if (!draft->wanted)
+        draft->wanted = wantedText(draft->kind, draft->field, draft->text);
+    sendDraft(draft->number);
+    updateConflict();
 }
 
 void Backend::reconnect() {

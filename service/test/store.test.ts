@@ -12,7 +12,7 @@ const USER: Actor = { kind: "user", name: "You" };
 let tmpDir: string;
 
 beforeEach(async () => {
-  tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "taskview-store-test-"));
+  tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "omatask-store-test-"));
 });
 
 afterEach(async () => {
@@ -22,19 +22,19 @@ afterEach(async () => {
 
 describe("paths", () => {
   it("follows the overrides, then XDG, and ignores relative XDG folders", () => {
-    expect(dataDir({ TASKVIEW_DATA_DIR: "/custom", XDG_DATA_HOME: "/data" })).toBe("/custom");
-    expect(dataDir({ XDG_DATA_HOME: "/data" })).toBe("/data/taskview");
-    expect(dataDir({ XDG_DATA_HOME: "data" })).toBe(path.join(os.homedir(), ".local/share/taskview"));
-    expect(socketPath({ TASKVIEW_SOCKET: "/s.sock" })).toBe("/s.sock");
-    expect(socketPath({ XDG_RUNTIME_DIR: "/run/user/7" })).toBe("/run/user/7/taskview/taskview.sock");
-    expect(importSource({ TASKVIEW_IMPORT_FROM: "" })).toBeNull();
+    expect(dataDir({ OMATASK_DATA_DIR: "/custom", XDG_DATA_HOME: "/data" })).toBe("/custom");
+    expect(dataDir({ XDG_DATA_HOME: "/data" })).toBe("/data/omatask");
+    expect(dataDir({ XDG_DATA_HOME: "data" })).toBe(path.join(os.homedir(), ".local/share/omatask"));
+    expect(socketPath({ OMATASK_SOCKET: "/s.sock" })).toBe("/s.sock");
+    expect(socketPath({ XDG_RUNTIME_DIR: "/run/user/7" })).toBe("/run/user/7/omatask/omatask.sock");
+    expect(importSource({ OMATASK_IMPORT_FROM: "" })).toBeNull();
     expect(importSource({ PASEO_HOME: "/p" })).toBe("/p/plugin-data/taskview/board.json");
   });
 });
 
 describe("server/store", () => {
   it("starts with default board on first run and persists round trip with 0700/0600 modes", async () => {
-    const dataDir = path.join(tmpDir, "nested", "taskview");
+    const dataDir = path.join(tmpDir, "nested", "omatask");
     const file = path.join(dataDir, "board.json");
 
     const store = createBoardStore({ file });
@@ -215,6 +215,35 @@ describe("server/store", () => {
     expect(store.snapshot().tasks).toHaveLength(2);
     expect(notifications).toEqual([2]);
     await store.close();
+  });
+
+  it("turns each saved board into text once, and gives that text out", async () => {
+    const file = path.join(tmpDir, "board.json");
+    const store = createBoardStore({ file });
+    await store.load();
+    const create = (title: string) => store.apply({ type: "task.create", fields: { title } }, USER);
+
+    const stringify = vi.spyOn(JSON, "stringify");
+    await create("One");
+    expect(`${store.snapshotText()}\n`).toBe(await fs.readFile(file, "utf8"));
+    expect(store.snapshotText()).toBe(store.snapshotText());
+    expect(stringify.mock.calls.filter(([value]) => value === store.snapshot())).toHaveLength(1);
+    stringify.mockRestore();
+
+    // A board that could not be saved is not given out either.
+    await fs.rm(file);
+    await fs.mkdir(file);
+    await expect(create("Will fail save")).rejects.toThrow();
+    expect(JSON.parse(store.snapshotText())).toEqual(store.snapshot());
+    expect(store.snapshot().tasks).toHaveLength(1);
+    await fs.rmdir(file);
+    await create("Two");
+    await store.close();
+
+    const reloaded = createBoardStore({ file });
+    await reloaded.load();
+    expect(JSON.parse(reloaded.snapshotText())).toEqual(store.snapshot());
+    await reloaded.close();
   });
 
   it("isolates throwing listeners and waits for queued writes on close()", async () => {

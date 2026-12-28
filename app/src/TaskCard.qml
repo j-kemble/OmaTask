@@ -301,7 +301,7 @@ Rectangle {
             enabled: backend.connected
             Instantiator {
                 model: backend.columns
-                delegate: MenuItem {
+                delegate: SafeMenuItem {
                     required property var modelData
                     text: modelData.name
                     enabled: modelData.id !== card.task.columnId

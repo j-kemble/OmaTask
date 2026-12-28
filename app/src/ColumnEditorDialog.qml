@@ -44,6 +44,7 @@ Dialog {
                 break
             }
         }
+        targetCombo.pick(moveTasksTarget)
         open()
         Qt.callLater(function() { nameField.forceActiveFocus() })
     }
@@ -138,7 +139,7 @@ Dialog {
                     color: theme.colors.muted
                 }
 
-                ComboBox {
+                SafeComboBox {
                     id: targetCombo
                     Layout.fillWidth: true
                     Material.roundedScale: theme.radius

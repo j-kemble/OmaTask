@@ -5,8 +5,9 @@ app_dir="$(cd "$(dirname "$0")" && pwd)"
 repo_dir="$(cd "$app_dir/.." && pwd)"
 prefix="${PREFIX:-$HOME/.local}"
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
-plugin_dir="$config_home/omarchy/plugins/taskview.bar"
+plugin_dir="$config_home/omarchy/plugins/omatask.bar"
 bindings_file="$config_home/hypr/bindings.lua"
+source "$app_dir/lib/config.sh"
 
 # 1. Build and install the Qt Quick app, .desktop entry, icon, and license.
 "$app_dir/bin/build"
@@ -23,45 +24,38 @@ if [[ -d "$repo_dir/widget" ]]; then
 
   if command -v omarchy >/dev/null 2>&1; then
     omarchy plugin validate "$plugin_dir"
-    if [[ -z "${TASKVIEW_SKIP_BAR_PUT:-}" ]]; then
+    if [[ -z "${OMATASK_SKIP_BAR_PUT:-}" ]]; then
       # The shell takes a moment to notice a new plugin. An update leaves the widget where it is.
       shell_config="$config_home/omarchy/shell.json"
-      placed() { grep -q '"taskview.bar"' "$shell_config" 2>/dev/null; }
+      placed() { grep -q '"omatask.bar"' "$shell_config" 2>/dev/null; }
       for _ in $(seq 20); do
         placed && break
-        omarchy bar put taskview.bar --section right >/dev/null 2>&1 || true
+        omarchy bar put omatask.bar --section right >/dev/null 2>&1 || true
         placed || sleep 0.5
       done
-      placed || echo "The widget is not on the bar yet. Run: omarchy bar put taskview.bar --section right" >&2
+      placed || echo "The widget is not on the bar yet. Run: omarchy bar put omatask.bar --section right" >&2
     fi
   fi
 fi
 
 # 3. Install the Super+Shift+K binding in Hyprland's bindings.lua (idempotent).
-if [[ -z "${TASKVIEW_SKIP_BINDING:-}" && -d "$config_home/hypr" ]]; then
-  begin_marker="-- BEGIN taskview-app"
-  end_marker="-- END taskview-app"
-  exec_bin="$prefix/bin/taskview-app"
+if [[ -z "${OMATASK_SKIP_BINDING:-}" && -d "$config_home/hypr" ]]; then
+  exec_bin="$prefix/bin/omatask-app"
   if [[ "$prefix" == "$HOME/.local" ]]; then
-    bind_cmd="taskview-app toggle"
+    bind_cmd="omatask-app toggle"
   else
     bind_cmd="$exec_bin toggle"
   fi
-  block="$begin_marker
-o.rebind(\"SUPER + SHIFT + K\", \"Task View\", \"$bind_cmd\")
-$end_marker"
+  block="$omatask_begin_marker
+o.rebind(\"SUPER + SHIFT + K\", \"OmaTask\", \"$bind_cmd\")
+$omatask_end_marker"
 
-  touch "$bindings_file"
-  kept="$(awk -v begin="$begin_marker" -v end="$end_marker" '
-    $0 == begin { skip = 1; next }
-    $0 == end { skip = 0; next }
-    !skip { print }
-  ' "$bindings_file")"
-  printf '%s\n\n%s\n' "$kept" "$block" > "$bindings_file"
+  # The app works without the binding, so a file that is left alone does not fail the install.
+  set_managed_block "$bindings_file" "$block" || echo "Super+Shift+K is not bound to OmaTask" >&2
 
   if command -v hyprctl >/dev/null 2>&1 && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
     hyprctl reload >/dev/null 2>&1 || true
   fi
 fi
 
-echo "Installed taskview-app to $prefix and widget to $plugin_dir"
+echo "Installed omatask-app to $prefix and widget to $plugin_dir"

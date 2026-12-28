@@ -7,7 +7,7 @@ import type { Command } from "./commands";
 import type { ImportRecord } from "./importer";
 import { type Board, USER } from "./model";
 import { type BoardOpInput, boardOpSchema } from "./ops";
-import { DIR_MODE, FILE_MODE } from "./paths";
+import { DIR_MODE } from "./paths";
 import { BoardError } from "./reducer";
 import { commandRequestSchema, runCommand } from "./run-command";
 import { originSchema } from "./session";
@@ -16,6 +16,8 @@ import { localDate, summarize } from "./summary";
 
 export const PROTOCOL = 1;
 export const MAX_REQUEST_BYTES = 5 * 1024 * 1024;
+/** Requests of one connection that are worked on at the same time. */
+export const MAX_ANSWERING = 8;
 const NEWLINE = 0x0a;
 
 type ErrorCode = "refused" | "invalid" | "unknown_method" | "internal";
@@ -70,16 +72,38 @@ function parse<Schema extends z.ZodType>(schema: Schema, value: unknown): z.outp
   return parsed.data;
 }
 
-/** Whether a server is already answering on the socket. */
-function inUse(socketPath: string): Promise<boolean> {
-  return new Promise((resolve) => {
+/** Only a refused connection to an owned socket is evidence that it can be removed. */
+async function removeStaleSocket(socketPath: string): Promise<void> {
+  const stat = () => fs.lstat(socketPath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  const entry = await stat();
+  if (!entry) return;
+  if (!entry.isSocket() || entry.uid !== process.getuid?.()) {
+    throw new Error(`Refusing to replace ${socketPath}: expected a socket owned by the current user`);
+  }
+  const inUse = await new Promise<boolean>((resolve, reject) => {
     const probe = net.connect(socketPath);
+    probe.setTimeout(1000, () => {
+      probe.destroy();
+      reject(new Error(`Timed out checking ${socketPath}`));
+    });
     probe.once("connect", () => {
       probe.destroy();
       resolve(true);
     });
-    probe.once("error", () => resolve(false));
+    probe.once("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "ECONNREFUSED" || error.code === "ENOENT") resolve(false);
+      else reject(error);
+    });
   });
+  if (inUse) throw new Error(`Another process serves ${socketPath}`);
+  const current = await stat();
+  if (!current) return;
+  if (entry.dev !== current.dev || entry.ino !== current.ino) {
+    throw new Error(`The socket path changed while checking ${socketPath}`);
+  }
+  await fs.unlink(socketPath);
 }
 
 export async function startServer(options: ServerOptions): Promise<BoardServer> {
@@ -87,21 +111,36 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
   const now = options.now ?? (() => new Date());
   const connections = new Set<Connection>();
 
-  // The board is the same for every connection, so it is turned into text once.
-  let boardText: { board: Board; text: string } | null = null;
-  function currentBoardText(): string {
+  let summaryText: { board: Board; day: string; key: string; line: string } | undefined;
+  function currentSummaryText() {
     const board = store.snapshot();
-    if (boardText?.board !== board) boardText = { board, text: JSON.stringify(board) };
-    return boardText.text;
+    const day = localDate(now());
+    if (summaryText?.board !== board || summaryText.day !== day) {
+      const summary = summarize(board, day);
+      const { revision: _, ...values } = summary;
+      summaryText = {
+        board,
+        day,
+        key: JSON.stringify(values),
+        line: JSON.stringify({ event: "summary", data: summary }),
+      };
+    }
+    return summaryText;
   }
 
   class Connection {
     private readonly abort = new AbortController();
     private chunks: Buffer[] = [];
     private size = 0;
+    /** Requests that were read and not started yet. */
+    private waiting: string[] = [];
+    private starting = false;
     private answering = 0;
     private ended = false;
-    /** The socket's buffer is full. Events wait, and only the latest state is sent after. */
+    /**
+     * The socket's buffer is full. Events wait, and only the latest state is sent after. Requests
+     * wait too, or a client that asks without reading would fill the memory with answers.
+     */
     private full = false;
     private topics = new Set<string>();
     private boardDue = false;
@@ -114,7 +153,9 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
       socket.on("data", (chunk) => this.receive(chunk));
       socket.on("drain", () => {
         this.full = false;
-        this.push();
+        this.work();
+        // Each answer pushes once it is written. Before that, an event could overtake it.
+        if (this.answering === 0) this.push();
       });
       // `nc` and the like close their side after the question and still want the answer.
       socket.on("end", () => {
@@ -123,6 +164,7 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
       });
       socket.on("error", () => socket.destroy());
       socket.on("close", () => {
+        this.waiting = [];
         this.abort.abort();
         connections.delete(this);
       });
@@ -139,12 +181,10 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
     push(): void {
       if (this.full || this.socket.destroyed) return;
       if (this.topics.has("summary")) {
-        const summary = summarize(store.snapshot(), localDate(now()));
-        const { revision: _, ...values } = summary;
-        const key = JSON.stringify(values);
+        const { key, line } = currentSummaryText();
         if (key !== this.summarySent) {
           this.summarySent = key;
-          this.write(JSON.stringify({ event: "summary", data: summary }));
+          this.write(line);
         }
       }
       if (this.boardDue && !this.full) {
@@ -160,7 +200,7 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
         this.changedNotes.clear();
         const session = JSON.stringify(store.session());
         this.write(
-          `{"event":"board","data":{"session":${session},"change":${JSON.stringify(change)},"board":${currentBoardText()}}}`,
+          `{"event":"board","data":{"session":${session},"change":${JSON.stringify(change)},"board":${store.snapshotText()}}}`,
         );
       }
     }
@@ -180,13 +220,35 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
         this.chunks = [];
         this.size = 0;
         start = end + 1;
-        if (line.trim()) void this.answer(line);
+        if (line.trim()) this.waiting.push(line);
       }
       if (start < chunk.length) {
         this.chunks.push(chunk.subarray(start));
         this.size += chunk.length - start;
-        this.tooLong();
+        if (this.tooLong()) return;
       }
+      this.work();
+    }
+
+    /** Starts what can be started, and reads no further while requests wait. */
+    private work(): void {
+      // Parsing can fail synchronously and finish an answer before this loop advances.
+      if (this.starting) return;
+      this.starting = true;
+      try {
+        while (this.waiting.length > 0 && !this.full && this.answering < MAX_ANSWERING) {
+          // Nobody would get the answer, so a change here would be one the client never hears of.
+          if (this.socket.destroyed || this.socket.writableEnded) {
+            this.waiting = [];
+            return;
+          }
+          void this.answer(this.waiting.shift()!);
+        }
+      } finally {
+        this.starting = false;
+      }
+      if (this.waiting.length > 0) this.socket.pause();
+      else if (this.socket.isPaused()) this.socket.resume();
     }
 
     private tooLong(): boolean {
@@ -216,6 +278,8 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
       // After the answer, so that a subscriber knows it is subscribed before the first event.
       this.push();
       this.answering -= 1;
+      // Later, because a paused socket learns only from a failed write that its client is gone.
+      if (this.waiting.length > 0) setImmediate(() => this.work());
       this.endWhenDone();
     }
 
@@ -225,7 +289,7 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
         case "hello":
           return { protocol: PROTOCOL, ...info, session: store.session() };
         case "board.get":
-          return `{"session":${JSON.stringify(store.session())},"board":${currentBoardText()}}`;
+          return `{"session":${JSON.stringify(store.session())},"board":${store.snapshotText()}}`;
         case "subscribe": {
           const { topics } = parse(subscribeSchema, params);
           this.topics = new Set(topics);
@@ -253,26 +317,25 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
     }
 
     private endWhenDone(): void {
-      if (this.ended && this.answering === 0) this.socket.end();
+      if (this.ended && this.answering === 0 && this.waiting.length === 0) this.socket.end();
     }
   }
 
   function describe(error: unknown): { code: ErrorCode; message: string } {
     if (error instanceof RequestError) return { code: error.code, message: error.message };
     if (error instanceof BoardError) return { code: "refused", message: error.message };
-    console.error("[taskview]", error);
+    console.error("[omatask]", error);
     return { code: "internal", message: error instanceof Error ? error.message : String(error) };
   }
 
   const directory = path.dirname(socketPath);
   await fs.mkdir(directory, { recursive: true, mode: DIR_MODE });
-  if (await inUse(socketPath)) throw new Error(`Another process serves ${socketPath}`);
-  await fs.rm(socketPath, { force: true });
+  await removeStaleSocket(socketPath);
 
   const server = net.createServer({ allowHalfOpen: true }, (socket) => {
     connections.add(new Connection(socket));
   });
-  // Private from the start, not only after a chmod.
+  // The filesystem socket is created with owner-only read and write access.
   const umask = process.umask(0o177);
   try {
     await new Promise<void>((resolve, reject) => {
@@ -282,7 +345,6 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
   } finally {
     process.umask(umask);
   }
-  await fs.chmod(socketPath, FILE_MODE);
 
   const unsubscribe = store.subscribe((_board, { taskIds, noteIds, actor }) => {
     for (const connection of connections) {
@@ -312,7 +374,6 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
       }, 300);
       await closed;
       clearTimeout(cutOff);
-      await fs.rm(socketPath, { force: true });
     },
   };
 }

@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
-  "id": "taskview.bar",
-  "name": "Task View",
+  "id": "omatask.bar",
+  "name": "OmaTask",
   "version": "1.0.0",
-  "author": "taskview",
-  "description": "Shows open and overdue Task View counts with a quick status popup",
+  "author": "omatask",
+  "description": "Shows open and overdue OmaTask counts with a quick status popup",
   "kinds": ["bar-widget"],
   "entryPoints": { "barWidget": "BarWidget.qml" },
   "barWidget": {
-    "displayName": "Task View",
-    "description": "Shows open and overdue Task View counts with a quick status popup",
+    "displayName": "OmaTask",
+    "description": "Shows open and overdue OmaTask counts with a quick status popup",
     "category": "Tools",
     "allowMultiple": false,
     "defaultSection": "right"

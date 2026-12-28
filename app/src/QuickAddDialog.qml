@@ -18,32 +18,64 @@ Dialog {
     property string defaultProjectId: ""
     property string pickedDueDate: ""
 
+    // The task that is being saved, and why the last try failed. The text stays until it is saved.
+    property int createToken: 0
+    property string saveError: ""
+    readonly property bool saving: createToken !== 0
+    readonly property bool holdsText: saving || saveError !== ""
+                                      || titleInput.text.trim() !== "" || descInput.text !== ""
+
     function openWith(columnId, projectId) {
-        defaultColumnId = columnId || (backend.columns.length > 0 ? backend.columns[0].id : "")
-        defaultProjectId = projectId || ""
+        // A task that is not saved yet comes back, and does not make way for an empty form.
+        if (!holdsText) {
+            defaultColumnId = columnId || (backend.columns.length > 0 ? backend.columns[0].id : "")
+            defaultProjectId = projectId || ""
+            clear()
+            colCombo.pick(defaultColumnId)
+            prioCombo.pick("none")
+            projCombo.pick(defaultProjectId)
+        }
+        open()
+        Qt.callLater(function() { titleInput.forceActiveFocus() })
+    }
+
+    function clear() {
+        saveError = ""
         pickedDueDate = ""
         titleInput.text = ""
         descInput.text = ""
-        open()
-        Qt.callLater(function() {
-            for (let i = 0; i < backend.columns.length; ++i) {
-                if (backend.columns[i].id === defaultColumnId) {
-                    colCombo.currentIndex = i
-                    break
-                }
+    }
+
+    function create() {
+        if (!createBtn.enabled)
+            return
+        saveError = ""
+        createToken = backend.createTask(
+            titleInput.text.trim(),
+            colCombo.currentValue || defaultColumnId,
+            descInput.text,
+            prioCombo.currentValue || "none",
+            projCombo.currentValue || "",
+            pickedDueDate,
+            [],
+            "top"
+        )
+    }
+
+    Connections {
+        target: backend
+        function onTaskCreateFinished(token, ok, message) {
+            if (!dlg.saving || token !== dlg.createToken)
+                return
+            dlg.createToken = 0
+            if (ok) {
+                dlg.clear()
+                dlg.close()
+            } else {
+                dlg.saveError = message
+                dlg.open()
             }
-            prioCombo.currentIndex = 0
-            projCombo.currentIndex = 0
-            if (defaultProjectId !== "") {
-                for (let j = 0; j < backend.projects.length; ++j) {
-                    if (backend.projects[j].id === defaultProjectId) {
-                        projCombo.currentIndex = j + 1
-                        break
-                    }
-                }
-            }
-            titleInput.forceActiveFocus()
-        })
+        }
     }
 
     background: Rectangle {
@@ -65,7 +97,8 @@ Dialog {
             Layout.fillWidth: true
             placeholderText: qsTr("Task title")
             maximumLength: 300
-            onAccepted: createBtn.clicked()
+            readOnly: dlg.saving
+            onAccepted: dlg.create()
         }
 
         ScrollView {
@@ -73,6 +106,8 @@ Dialog {
             Layout.preferredHeight: 84
             TextArea {
                 id: descInput
+                objectName: "quickAddDescription"
+                readOnly: dlg.saving
                 wrapMode: TextArea.Wrap
                 placeholderText: qsTr("Description (optional)")
             }
@@ -80,12 +115,13 @@ Dialog {
 
         GridLayout {
             Layout.fillWidth: true
+            enabled: !dlg.saving
             columns: 2
             rowSpacing: 8
             columnSpacing: 10
 
             SafeLabel { text: qsTr("Column"); font.pixelSize: 12; color: theme.colors.muted }
-            ComboBox {
+            SafeComboBox {
                 id: colCombo
                 Layout.fillWidth: true
                 Material.roundedScale: theme.radius
@@ -95,7 +131,7 @@ Dialog {
             }
 
             SafeLabel { text: qsTr("Priority"); font.pixelSize: 12; color: theme.colors.muted }
-            ComboBox {
+            SafeComboBox {
                 id: prioCombo
                 Layout.fillWidth: true
                 Material.roundedScale: theme.radius
@@ -110,7 +146,7 @@ Dialog {
             }
 
             SafeLabel { text: qsTr("Project"); font.pixelSize: 12; color: theme.colors.muted }
-            ComboBox {
+            SafeComboBox {
                 id: projCombo
                 Layout.fillWidth: true
                 Material.roundedScale: theme.radius
@@ -143,6 +179,16 @@ Dialog {
             }
         }
 
+        SafeLabel {
+            objectName: "quickAddError"
+            visible: dlg.saveError !== ""
+            Layout.fillWidth: true
+            text: qsTr("Not saved: %1").arg(dlg.saveError)
+            color: theme.colors.red
+            font.pixelSize: 12
+            wrapMode: Text.Wrap
+        }
+
         RowLayout {
             Layout.fillWidth: true
             Item { Layout.fillWidth: true }
@@ -151,26 +197,18 @@ Dialog {
                 flat: true
                 focusPolicy: Qt.NoFocus
                 Material.roundedScale: theme.radius
-                onClicked: dlg.close()
+                onClicked: {
+                    // One that is being saved only goes out of sight, and comes back if that fails.
+                    if (!dlg.saving) dlg.clear()
+                    dlg.close()
+                }
             }
             AccentButton {
                 id: createBtn
                 objectName: "quickAddCreate"
                 text: qsTr("Create")
-                enabled: backend.connected && titleInput.text.trim() !== ""
-                onClicked: {
-                    backend.createTask(
-                        titleInput.text.trim(),
-                        colCombo.currentValue || dlg.defaultColumnId,
-                        descInput.text,
-                        prioCombo.currentValue || "none",
-                        projCombo.currentValue || "",
-                        dlg.pickedDueDate,
-                        [],
-                        "top"
-                    )
-                    dlg.close()
-                }
+                enabled: backend.connected && !dlg.saving && titleInput.text.trim() !== ""
+                onClicked: dlg.create()
             }
         }
     }

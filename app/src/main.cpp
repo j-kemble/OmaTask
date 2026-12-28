@@ -1,4 +1,4 @@
-// taskview-app — standalone Omarchy Qt Quick client for the Task View board.
+// omatask-app — standalone Omarchy Qt Quick client for the OmaTask board.
 
 #include <QGuiApplication>
 #include <QIcon>
@@ -55,11 +55,11 @@ void bringToFront(QQuickWindow *window) {
                                      || out.contains("expected", Qt::CaseInsensitive)
                                      || out.contains("unknown", Qt::CaseInsensitive)) {
                                      QProcess::startDetached(hyprctl,
-                                                             {"dispatch", "focuswindow", "class:^(taskview-app)$"});
+                                                             {"dispatch", "focuswindow", "class:^(omatask-app)$"});
                                  }
                                  proc->deleteLater();
                              });
-            proc->start(hyprctl, {"dispatch", R"(hl.dsp.focus({ window = "class:^(taskview-app)$" }))"});
+            proc->start(hyprctl, {"dispatch", R"(hl.dsp.focus({ window = "class:^(omatask-app)$" }))"});
         }
     }
 }
@@ -68,13 +68,13 @@ void bringToFront(QQuickWindow *window) {
 
 int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
-    app.setApplicationName("taskview-app");
+    app.setApplicationName("omatask-app");
     app.setApplicationVersion("0.1.0");
 
-    // Matches the window to taskview-app.desktop, so the compositor (Wayland
+    // Matches the window to omatask-app.desktop, so the compositor (Wayland
     // app_id) and launcher pick up the installed icon.
-    app.setDesktopFileName("taskview-app");
-    app.setWindowIcon(QIcon::fromTheme("taskview-app", QIcon(":/taskview-app.svg")));
+    app.setDesktopFileName("omatask-app");
+    app.setWindowIcon(QIcon::fromTheme("omatask-app", QIcon(":/omatask-app.svg")));
 
     const QString startupCommand = parseStartupCommand(app.arguments());
     const QString lookShot = qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT");
@@ -83,7 +83,12 @@ int main(int argc, char *argv[]) {
     if (lookShot.isEmpty()) {
         if (instance.tryForward(startupCommand))
             return 0;
-        instance.listen();
+        if (!instance.listen()) {
+            // Another start may have been first by a moment. If so, it takes the command.
+            if (instance.tryForward(startupCommand))
+                return 0;
+            qWarning("Could not listen for other starts of omatask-app, so each opens its own window");
+        }
     }
 
     QQuickStyle::setStyle("Material");

@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   type Actor,
   type Board,
+  columnById,
   columnTasks,
   createDefaultBoard,
   LIMITS,
   openBlockers,
 } from "../src/model";
 import { type BoardOp, boardOpSchema } from "../src/ops";
-import { applyOp, BoardError, type OpContext, reopenColumn } from "../src/reducer";
+import { applyOp, BoardError, type OpContext } from "../src/reducer";
 
 const USER: Actor = { kind: "user", name: "You" };
 const AGENT: Actor = { kind: "agent", agentId: "ag-1", provider: "codex", name: "Builder" };
@@ -463,17 +464,18 @@ describe("shared/reducer", () => {
 });
 
 describe("values changed in the app", () => {
-  it("reopens a task where it was completed from, through renames and deletions", () => {
+  it("remembers where a task was completed from, through renames and deletions", () => {
+    const from = (current: Board) => columnById(current, current.tasks[0]!.completedFrom);
     let board = createDefaultBoard();
     ({ board } = run(board, { type: "task.create", fields: { title: "A" }, columnId: "review" }));
     ({ board } = run(board, { type: "task.move", taskId: "T-1", columnId: "done" }));
-    expect(reopenColumn(board, board.tasks[0]!)?.id).toBe("review");
+    expect(from(board)?.id).toBe("review");
 
     ({ board } = run(board, { type: "column.update", columnId: "review", name: "Checking" }));
-    expect(reopenColumn(board, board.tasks[0]!)?.name).toBe("Checking");
+    expect(from(board)?.name).toBe("Checking");
 
     const { board: deleted } = run(board, { type: "column.delete", columnId: "checking" });
-    expect(reopenColumn(deleted, deleted.tasks[0]!)?.id).toBe(deleted.columns[0]!.id);
+    expect(from(deleted)).toBeUndefined();
 
     ({ board } = run(board, { type: "task.move", taskId: "T-1", columnId: "todo" }));
     expect(board.tasks[0]!.completedFrom).toBeNull();

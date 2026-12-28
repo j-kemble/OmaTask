@@ -20,11 +20,6 @@ export interface OpContext {
   now: string;
   /** Unique ID for comments and checklist items. */
   newId(): string;
-  /**
-   * Set by the client while it waits for the daemon: the ID for whatever the op creates. It
-   * never looks like a real ID, so it cannot be mistaken for something another client created.
-   */
-  pendingId?: string;
 }
 
 export interface OpResult {
@@ -142,12 +137,6 @@ function landing(board: Board, task: Task, column: Column, now: string) {
     completedAt: completion(column, task.completedAt, now),
     completedFrom: column.done ? left : null,
   };
-}
-
-/** Where a completed task goes when it is reopened, if any column is open. */
-export function reopenColumn(board: Board, task: Task): Column | undefined {
-  const from = columnById(board, task.completedFrom);
-  return from && !from.done ? from : board.columns.find((column) => !column.done);
 }
 
 function checkBlockers(board: Board, taskId: string | null, blockedBy: readonly string[]): string[] {
@@ -323,7 +312,7 @@ function apply(board: Board, op: BoardOp, ctx: OpContext): OpResult {
         throw new BoardError(`The board is full (${LIMITS.tasks} tasks). Delete archived tasks.`);
       }
       const column = op.columnId === undefined ? board.columns[0]! : findColumn(board, op.columnId);
-      const id = ctx.pendingId ?? `T-${board.nextTaskNumber}`;
+      const id = `T-${board.nextTaskNumber}`;
       const task: Task = {
         id,
         title: op.fields.title,
@@ -497,9 +486,7 @@ function apply(board: Board, op: BoardOp, ctx: OpContext): OpResult {
         throw new BoardError(`A board holds at most ${LIMITS.columns} columns`);
       }
       const column: Column = {
-        id:
-          ctx.pendingId ??
-          freeId(columnSlug(op.name), board.columns, board.retiredColumnIds, ctx.newId),
+        id: freeId(columnSlug(op.name), board.columns, board.retiredColumnIds, ctx.newId),
         formerIds: [],
         name: op.name,
         tone: op.tone ?? (op.done ? "success" : "muted"),
@@ -531,9 +518,8 @@ function apply(board: Board, op: BoardOp, ctx: OpContext): OpResult {
       });
       const columns = board.columns.map((other) => (other.id === column.id ? next : other));
       const updated = { ...board, columns, tasks };
-      // The client keeps the ID until the daemon has chosen the new one.
-      const keepId = ctx.pendingId !== undefined || next.name === column.name;
-      const renamed = keepId ? updated : matchColumnId(updated, column.id, ctx.newId);
+      const renamed =
+        next.name === column.name ? updated : matchColumnId(updated, column.id, ctx.newId);
       return { board: renamed, taskIds, columnId: columnById(renamed, column.id)!.id };
     }
     case "column.move": {
@@ -578,7 +564,7 @@ function apply(board: Board, op: BoardOp, ctx: OpContext): OpResult {
       }
       const taken = [...board.retiredPriorityIds, NO_PRIORITY];
       const priority: Priority = {
-        id: ctx.pendingId ?? freeId(prioritySlug(op.name), board.priorities, taken, ctx.newId),
+        id: freeId(prioritySlug(op.name), board.priorities, taken, ctx.newId),
         formerIds: [],
         name: op.name,
         tone: op.tone ?? "muted",
@@ -592,9 +578,9 @@ function apply(board: Board, op: BoardOp, ctx: OpContext): OpResult {
       const next = { ...priority, name: op.name ?? priority.name, tone: op.tone ?? priority.tone };
       const priorities = board.priorities.map((other) => (other === priority ? next : other));
       const updated = { ...board, priorities };
-      // The client keeps the ID until the daemon has chosen the new one.
-      const keepId = ctx.pendingId !== undefined || next.name === priority.name;
-      return { board: keepId ? updated : matchPriorityId(updated, next, ctx.newId), taskIds: [] };
+      const renamed =
+        next.name === priority.name ? updated : matchPriorityId(updated, next, ctx.newId);
+      return { board: renamed, taskIds: [] };
     }
     case "priority.move": {
       const priority = findPriority(board, op.priorityId);
@@ -671,7 +657,7 @@ function apply(board: Board, op: BoardOp, ctx: OpContext): OpResult {
         throw new BoardError(`The board holds at most ${LIMITS.notes} notes`);
       }
       const note: Note = {
-        id: ctx.pendingId ?? `N-${board.nextNoteNumber}`,
+        id: `N-${board.nextNoteNumber}`,
         title: op.title ?? "",
         body: op.body ?? "",
         createdBy: ctx.actor,

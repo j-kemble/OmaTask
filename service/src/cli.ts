@@ -1,39 +1,40 @@
-// The Task View board from a terminal. Asks the service, which is the only writer.
+// The OmaTask board from a terminal. Asks the service, which is the only writer.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isNotRunning, request, watch } from "./client";
 import { socketPath } from "./paths";
+import { forTerminal, jsonForTerminal } from "./terminal";
 import { VERSION } from "./version";
 
-const USAGE = `taskview-cli: read and change the Task View board
+const USAGE = `omatask: read and change the OmaTask board
 
-  taskview-cli list [--column todo] [--project name] [--assignee me|unassigned|name] [--query text]
-  taskview-cli get T-12 [T-13 ...]
-  taskview-cli create "Title" [--column todo] [--priority high] [--project name] [--description "..."]
-  taskview-cli update T-12 [--assignee me] [--priority high] [--title "..."]
-  taskview-cli move T-12 [T-13 ...] in-progress [--position top]
-  taskview-cli comment T-12 "what was done"
-  taskview-cli checklist T-12 [--check ITEM_ID] [--add "text"]
-  taskview-cli archive T-12 [T-13 ...] archive|restore|delete
-  taskview-cli columns | priorities | projects    list; or create, update, move, delete
-  taskview-cli notes-read [N-1 ...]
-  taskview-cli notes-write create --title "..." --body "..."
+  omatask list [--column todo] [--project name] [--assignee me|unassigned|name] [--query text]
+  omatask get T-12 [T-13 ...]
+  omatask create "Title" [--column todo] [--priority high] [--project name] [--description "..."]
+  omatask update T-12 [--assignee me] [--priority high] [--title "..."]
+  omatask move T-12 [T-13 ...] in-progress [--position top]
+  omatask comment T-12 "what was done"
+  omatask checklist T-12 [--check ITEM_ID] [--add "text"]
+  omatask archive T-12 [T-13 ...] archive|restore|delete
+  omatask columns | priorities | projects    list; or create, update, move, delete
+  omatask notes-read [N-1 ...]
+  omatask notes-write create --title "..." --body "..."
 
-  taskview-cli board              the whole board as JSON
-  taskview-cli watch [--summary]  live events, one JSON object per line
-  taskview-cli status             whether the service runs, and where its data is
-  taskview-cli open [T-12]        shows the app, on that task
-  taskview-cli help <command>     every option of a command
+  omatask board              the whole board as JSON
+  omatask watch [--summary]  live events, one JSON object per line
+  omatask status             whether the service runs, and where its data is
+  omatask open [T-12]        shows the app, on that task
+  omatask help <command>     every option of a command
 
-A value of "-" is read from standard input:  taskview-cli comment T-12 - < report.md
-Options also go as one JSON object:          taskview-cli create '{"tasks":[{"title":"..."}]}'
---json prints data for programs. --as "Name" signs the change (default: TASKVIEW_AS, or this
+A value of "-" is read from standard input:  omatask comment T-12 - < report.md
+Options also go as one JSON object:          omatask create '{"tasks":[{"title":"..."}]}'
+--json prints data for programs. --as "Name" signs the change (default: OMATASK_AS, or this
 terminal); --as user signs it as you.`;
 
-const NOT_RUNNING = `Task View is not running. Start it with: systemctl --user start taskview
-Logs: journalctl --user -u taskview`;
+const NOT_RUNNING = `OmaTask is not running. Start it with: systemctl --user start omatask
+Logs: journalctl --user -u omatask`;
 
 class UsageError extends Error {}
 
@@ -102,7 +103,7 @@ function positional(command: string, words: readonly string[]): Record<string, s
   if (first === undefined) return {};
   const only = (options: Record<string, string>) => {
     if (rest.length > 0) {
-      throw new UsageError(`Unexpected "${rest[0]}". Put text with spaces in quotes. See: taskview-cli help ${command}`);
+      throw new UsageError(`Unexpected "${rest[0]}". Put text with spaces in quotes. See: omatask help ${command}`);
     }
     return options;
   };
@@ -111,11 +112,11 @@ function positional(command: string, words: readonly string[]): Record<string, s
     case "notes-read":
       return { ids: [...words] };
     case "move":
-      if (words.length < 2) throw new UsageError("Usage: taskview-cli move T-12 [T-13 ...] <column>");
+      if (words.length < 2) throw new UsageError("Usage: omatask move T-12 [T-13 ...] <column>");
       return { ids: words.slice(0, -1), column: words.at(-1)! };
     case "archive":
       if (words.length < 2) {
-        throw new UsageError("Usage: taskview-cli archive T-12 archive|restore|delete");
+        throw new UsageError("Usage: omatask archive T-12 archive|restore|delete");
       }
       return { ids: words.slice(0, -1), action: words.at(-1)! };
     case "comment":
@@ -131,18 +132,18 @@ function positional(command: string, words: readonly string[]): Record<string, s
     case "notes-write":
       return only({ action: first });
     default:
-      throw new UsageError(`Unexpected "${first}". See: taskview-cli help ${command}`);
+      throw new UsageError(`Unexpected "${first}". See: omatask help ${command}`);
   }
 }
 
 /** Whose name the change gets. Without a known agent it is still a terminal, not the user. */
 function caller(as: string | undefined) {
   const { env } = process;
-  const signed = as || env.TASKVIEW_AS;
+  const signed = as || env.OMATASK_AS;
   const cwd = process.cwd();
   if (signed?.trim().toLowerCase() === "user") return { kind: "user", name: "You", cwd };
   const provider =
-    env.TASKVIEW_PROVIDER ||
+    env.OMATASK_PROVIDER ||
     (env.CLAUDECODE ? "claude" : env.CODEX_THREAD_ID ? "codex" : undefined);
   const label = provider ? `${provider[0]!.toUpperCase()}${provider.slice(1)}` : "Terminal";
   return {
@@ -155,13 +156,21 @@ function caller(as: string | undefined) {
 
 /** The answer is complete before the process ends, also when it goes to a slow pipe. */
 function print(text: string): void {
-  process.stdout.write(`${text}\n`);
+  process.stdout.write(`${process.stdout.isTTY ? forTerminal(text) : text}\n`);
+}
+
+function printJson(json: string): void {
+  process.stdout.write(`${process.stdout.isTTY ? jsonForTerminal(json) : json}\n`);
+}
+
+function complain(text: string): void {
+  process.stderr.write(`${process.stderr.isTTY ? forTerminal(text) : text}\n`);
 }
 
 function findApp(): string | null {
   const folders = [...(process.env.PATH ?? "").split(path.delimiter), path.join(os.homedir(), ".local/bin")];
   for (const folder of folders) {
-    const file = path.join(folder, "taskview-app");
+    const file = path.join(folder, "omatask-app");
     try {
       fs.accessSync(file, fs.constants.X_OK);
       return file;
@@ -195,17 +204,17 @@ async function main(argv: readonly string[]): Promise<number> {
       }
       return ask(socket, { command, args: { topic: words[0]! } }, json);
     case "board":
-      print(JSON.stringify((await request(socket, "board.get", {})).board));
+      printJson(JSON.stringify((await request(socket, "board.get", {})).board));
       return 0;
     case "watch":
-      await watch(socket, [summary ? "summary" : "board"], print);
-      console.error("The service stopped.");
+      await watch(socket, [summary ? "summary" : "board"], printJson);
+      complain("The service stopped.");
       return 1;
     case "status": {
       const info = await request(socket, "hello", {});
-      if (json) print(JSON.stringify(info));
+      if (json) printJson(JSON.stringify(info));
       else {
-        print(`Task View ${info.version} is running (protocol ${info.protocol}).`);
+        print(`OmaTask ${info.version} is running (protocol ${info.protocol}).`);
         print(`Data:   ${info.dataDir}\nSocket: ${socket}`);
         if (info.import?.error) print(`Import from ${info.import.from} failed: ${info.import.error}`);
         else if (info.import) {
@@ -216,7 +225,7 @@ async function main(argv: readonly string[]): Promise<number> {
     }
     case "open": {
       const app = findApp();
-      if (!app) throw new UsageError("The app (taskview-app) is not installed.");
+      if (!app) throw new UsageError("The app (omatask-app) is not installed.");
       const child = spawn(app, words[0] ? ["task", words[0]] : [], { detached: true, stdio: "ignore" });
       await new Promise<void>((resolve, reject) => {
         child.once("spawn", resolve);
@@ -250,14 +259,15 @@ async function ask(
 ): Promise<number> {
   const reply = await request(socket, "command", { ...body, caller: caller(as) });
   if (reply.isError) {
-    console.error(reply.text);
+    complain(reply.text);
     return 1;
   }
-  print(json ? JSON.stringify(reply.data ?? { text: reply.text }) : reply.text);
+  if (json) printJson(JSON.stringify(reply.data ?? { text: reply.text }));
+  else print(reply.text);
   return 0;
 }
 
-// `taskview-cli list | head` closes the pipe early, which is no failure.
+// `omatask list | head` closes the pipe early, which is no failure.
 process.stdout.on("error", (error: NodeJS.ErrnoException) => {
   process.exit(error.code === "EPIPE" ? 0 : 1);
 });
@@ -267,7 +277,7 @@ main(process.argv.slice(2)).then(
     process.exitCode = code;
   },
   (error) => {
-    console.error(isNotRunning(error) ? NOT_RUNNING : (error as Error).message);
+    complain(isNotRunning(error) ? NOT_RUNNING : (error as Error).message);
     process.exitCode = 1;
   },
 );

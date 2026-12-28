@@ -47,16 +47,106 @@ Rectangle {
         color: theme.colors.selection
     }
 
-    onTaskChanged: {
-        // Reset confirmation if user switches to a different task.
-        if (task && task.id !== lastTaskId) {
-            lastTaskId = task.id
-            editingTitle = false
-            editingDesc = false
-            confirmingDelete = false
+    // The task in the editors, and what tells it apart from another one with its ID.
+    property string lastTaskId: ""
+    property string lastTaskKey: ""
+    property bool ready: false
+    property bool loading: false
+
+    onTaskChanged: followTask()
+    Component.onCompleted: {
+        ready = true
+        followTask()
+    }
+
+    function followTask() {
+        if (!ready || !task) return
+        const key = backend.itemKey("task", task.id)
+        if (key === lastTaskKey) return
+        lastTaskId = task.id
+        lastTaskKey = key
+        confirmingDelete = false
+        loadField("title")
+        loadField("description")
+        loadField("comment")
+        // These belong to the task that was open.
+        newLabelField.text = ""
+        newCheckField.text = ""
+    }
+
+    // Opens an editor with the draft of this task, or closes it when there is none.
+    function loadField(field) {
+        const draft = backend.draft("task", lastTaskId, field)
+        const drafted = draft.text !== undefined
+        loading = true
+        if (field === "comment") {
+            commentInput.text = drafted ? draft.text : ""
+        } else if (field === "title") {
+            editingTitle = drafted
+            titleBase = drafted ? draft.base : (task.title || "")
+            titleEditor.text = drafted ? draft.text : titleBase
+        } else {
+            editingDesc = drafted
+            descBase = drafted ? draft.base : (task.description || "")
+            descEditor.text = drafted ? draft.text : descBase
+        }
+        loading = false
+    }
+
+    // Each keystroke goes to the backend, which keeps it when this panel shows another task.
+    function edited(field, text, base) {
+        if (!loading && lastTaskId !== "")
+            backend.stashDraft("task", lastTaskId, field, text, base)
+    }
+
+    function cancelEdit(field) {
+        if (backend.draft("task", lastTaskId, field).saving) return
+        backend.discardDraft("task", lastTaskId, field)
+        loadField(field)
+    }
+
+    function draftState(field) {
+        const _count = backend.unsavedCount
+        return backend.draft("task", lastTaskId, field)
+    }
+    readonly property var titleDraft: draftState("title")
+    readonly property var descDraft: draftState("description")
+    readonly property var commentDraft: draftState("comment")
+
+    Connections {
+        target: backend
+        function onDraftSaved(kind, id, field, saved) {
+            if (kind !== "task" || id !== detailRoot.lastTaskId) return
+            // An editor closes once its text is saved, and stays open for what was typed since.
+            const more = backend.draft("task", id, field).text !== undefined
+            if (field === "title") {
+                detailRoot.titleBase = saved
+                detailRoot.editingTitle = more
+            } else if (field === "description") {
+                detailRoot.descBase = saved
+                detailRoot.editingDesc = more
+            }
+        }
+        function onDraftFailed(kind, id, field) {
+            // The comment comes back to its field, before anything typed since.
+            if (kind === "task" && id === detailRoot.lastTaskId && field === "comment")
+                detailRoot.loadField(field)
+        }
+        function onDraftDiscarded(kind, id, field) {
+            if (kind === "task" && id === detailRoot.lastTaskId)
+                detailRoot.loadField(field)
         }
     }
-    property string lastTaskId: ""
+
+    component SaveError: SafeLabel {
+        property var draft
+        visible: Boolean(draft && draft.error)
+        Layout.fillWidth: true
+        text: draft && draft.error ? qsTr("Not saved: %1").arg(draft.error) : ""
+        color: theme.colors.red
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -69,7 +159,7 @@ Rectangle {
             Layout.margins: 10
             spacing: 8
 
-            Button {
+            SafeButton {
                 text: detailRoot.task.id || ""
                 flat: true
                 focusPolicy: Qt.NoFocus
@@ -141,8 +231,7 @@ Rectangle {
                             enabled: backend.connected
                             cursorShape: Qt.IBeamCursor
                             onClicked: {
-                                detailRoot.titleBase = detailRoot.task.title || ""
-                                titleEditor.text = detailRoot.titleBase
+                                detailRoot.loadField("title")
                                 detailRoot.editingTitle = true
                                 Qt.callLater(function() { titleEditor.forceActiveFocus() })
                             }
@@ -156,25 +245,23 @@ Rectangle {
 
                         TextField {
                             id: titleEditor
+                            objectName: "taskTitleEditor"
                             Layout.fillWidth: true
                             maximumLength: 300
-                            onAccepted: saveTitleBtn.clicked()
-                            Keys.onEscapePressed: detailRoot.editingTitle = false
+                            onTextChanged: detailRoot.edited("title", text, detailRoot.titleBase)
+                            onAccepted: if (saveTitleBtn.enabled) saveTitleBtn.clicked()
+                            Keys.onEscapePressed: detailRoot.cancelEdit("title")
                         }
                         AccentButton {
                             id: saveTitleBtn
                             text: qsTr("Save")
-                            enabled: backend.connected && titleEditor.text.trim() !== ""
-                            onClicked: {
-                                var next = titleEditor.text.trim()
-                                detailRoot.editingTitle = false
-                                if (next !== detailRoot.titleBase) {
-                                    backend.updateTaskFields(detailRoot.task.id, { title: next },
-                                                             { title: detailRoot.titleBase })
-                                }
-                            }
+                            enabled: backend.connected && !detailRoot.titleDraft.saving && titleEditor.text.trim() !== ""
+                            onClicked: backend.saveDraft("task", detailRoot.lastTaskId, "title", titleEditor.text,
+                                                         detailRoot.titleBase)
                         }
                     }
+
+                    SaveError { draft: detailRoot.titleDraft }
                 }
 
                 // Properties grid
@@ -186,7 +273,7 @@ Rectangle {
 
                     // Status / Column
                     SafeLabel { text: qsTr("Status"); color: theme.colors.muted; font.pixelSize: 12 }
-                    Button {
+                    SafeButton {
                         Layout.fillWidth: true
                         flat: true
                         enabled: backend.connected && !detailRoot.isArchived
@@ -200,7 +287,7 @@ Rectangle {
                             Material.roundedScale: theme.radius
                             Instantiator {
                                 model: backend.columns
-                                delegate: MenuItem {
+                                delegate: SafeMenuItem {
                                     required property var modelData
                                     text: modelData.name
                                     checkable: true
@@ -215,7 +302,7 @@ Rectangle {
 
                     // Priority
                     SafeLabel { text: qsTr("Priority"); color: theme.colors.muted; font.pixelSize: 12 }
-                    Button {
+                    SafeButton {
                         Layout.fillWidth: true
                         flat: true
                         enabled: backend.connected
@@ -229,7 +316,7 @@ Rectangle {
                             Material.roundedScale: theme.radius
                             Instantiator {
                                 model: backend.priorities
-                                delegate: MenuItem {
+                                delegate: SafeMenuItem {
                                     required property var modelData
                                     text: modelData.name
                                     checkable: true
@@ -255,7 +342,7 @@ Rectangle {
 
                     // Project
                     SafeLabel { text: qsTr("Project"); color: theme.colors.muted; font.pixelSize: 12 }
-                    Button {
+                    SafeButton {
                         Layout.fillWidth: true
                         flat: true
                         enabled: backend.connected
@@ -275,7 +362,7 @@ Rectangle {
                             }
                             Instantiator {
                                 model: backend.projects
-                                delegate: MenuItem {
+                                delegate: SafeMenuItem {
                                     required property var modelData
                                     text: modelData.name
                                     checkable: true
@@ -295,7 +382,7 @@ Rectangle {
 
                     // Assignee
                     SafeLabel { text: qsTr("Assignee"); color: theme.colors.muted; font.pixelSize: 12 }
-                    Button {
+                    SafeButton {
                         Layout.fillWidth: true
                         flat: true
                         enabled: backend.connected
@@ -316,7 +403,7 @@ Rectangle {
                             }
                             Instantiator {
                                 model: backend.knownActors
-                                delegate: MenuItem {
+                                delegate: SafeMenuItem {
                                     required property var modelData
                                     text: modelData.name
                                     checkable: true
@@ -449,21 +536,12 @@ Rectangle {
                                         const _rev = backend.revision
                                         return backend.blockerCandidatesForTask(detailRoot.task.id || "")
                                     }
-                                    delegate: MenuItem {
-                                        id: blkItem
+                                    delegate: SafeMenuItem {
                                         required property var modelData
                                         readonly property bool active: (detailRoot.task.blockedBy || []).indexOf(modelData.id) !== -1
                                         text: modelData.id + " " + modelData.title
                                         checkable: true
                                         checked: active
-                                        contentItem: SafeLabel {
-                                            leftPadding: blkItem.indicator ? blkItem.indicator.width + blkItem.spacing : 0
-                                            text: blkItem.text
-                                            font: blkItem.font
-                                            color: theme.foreground
-                                            verticalAlignment: Text.AlignVCenter
-                                            elide: Text.ElideRight
-                                        }
                                         onTriggered: {
                                             if (active) backend.updateTaskBlockers(detailRoot.task.id, [], [modelData.id])
                                             else backend.updateTaskBlockers(detailRoot.task.id, [modelData.id], [])
@@ -593,8 +671,7 @@ Rectangle {
                             focusPolicy: Qt.NoFocus
                             Material.roundedScale: theme.radius
                             onClicked: {
-                                detailRoot.descBase = detailRoot.task.description || ""
-                                descEditor.text = detailRoot.descBase
+                                detailRoot.loadField("description")
                                 detailRoot.editingDesc = true
                                 Qt.callLater(function() { descEditor.forceActiveFocus() })
                             }
@@ -620,32 +697,33 @@ Rectangle {
                             Layout.preferredHeight: 150
                             TextArea {
                                 id: descEditor
+                                objectName: "taskDescriptionEditor"
                                 wrapMode: TextArea.Wrap
                                 placeholderText: qsTr("Details, links, acceptance criteria")
-                                Keys.onEscapePressed: detailRoot.editingDesc = false
+                                onTextChanged: detailRoot.edited("description", text, detailRoot.descBase)
+                                Keys.onEscapePressed: detailRoot.cancelEdit("description")
                             }
                         }
+
+                        SaveError { draft: detailRoot.descDraft }
+
                         RowLayout {
                             Layout.fillWidth: true
                             Item { Layout.fillWidth: true }
                             Button {
                                 text: qsTr("Cancel")
+                                enabled: !detailRoot.descDraft.saving
                                 flat: true
                                 focusPolicy: Qt.NoFocus
                                 Material.roundedScale: theme.radius
-                                onClicked: detailRoot.editingDesc = false
+                                onClicked: detailRoot.cancelEdit("description")
                             }
                             AccentButton {
+                                objectName: "taskDescriptionSave"
                                 text: qsTr("Save")
-                                enabled: backend.connected
-                                onClicked: {
-                                    var next = descEditor.text
-                                    detailRoot.editingDesc = false
-                                    if (next !== detailRoot.descBase) {
-                                        backend.updateTaskFields(detailRoot.task.id, { description: next },
-                                                                 { description: detailRoot.descBase })
-                                    }
-                                }
+                                enabled: backend.connected && !detailRoot.descDraft.saving
+                                onClicked: backend.saveDraft("task", detailRoot.lastTaskId, "description",
+                                                             descEditor.text, detailRoot.descBase)
                             }
                         }
                     }
@@ -806,27 +884,32 @@ Rectangle {
                     }
 
                     RowLayout {
-                        visible: backend.connected
+                        visible: backend.connected || commentInput.text !== ""
                         Layout.fillWidth: true
                         spacing: 6
 
                         TextField {
                             id: commentInput
+                            objectName: "commentInput"
                             Layout.fillWidth: true
                             placeholderText: qsTr("Write a comment")
                             maximumLength: 10000
-                            onAccepted: sendCommentBtn.clicked()
+                            readOnly: !backend.connected
+                            onTextChanged: detailRoot.edited("comment", text, "")
+                            onAccepted: if (sendCommentBtn.enabled) sendCommentBtn.clicked()
                         }
                         AccentButton {
                             id: sendCommentBtn
                             text: qsTr("Send")
-                            enabled: commentInput.text.trim() !== ""
+                            enabled: backend.connected && !detailRoot.commentDraft.saving && commentInput.text.trim() !== ""
                             onClicked: {
-                                backend.addComment(detailRoot.task.id, commentInput.text.trim())
-                                commentInput.text = ""
+                                backend.sendComment(detailRoot.lastTaskId)
+                                detailRoot.loadField("comment")
                             }
                         }
                     }
+
+                    SaveError { draft: detailRoot.commentDraft }
                 }
 
                 // Activity

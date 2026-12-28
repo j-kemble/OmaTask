@@ -31,7 +31,7 @@ class E2e : public QObject {
     QString cli(const QStringList &args) {
         QProcess process;
         process.setProcessEnvironment(m_env);
-        process.start("/usr/bin/node", QStringList{REPO "/service/dist/taskview.mjs"} + args);
+        process.start("/usr/bin/node", QStringList{REPO "/service/dist/omatask.mjs"} + args);
         process.waitForFinished(10000);
         if (process.exitCode() != 0)
             qWarning() << args << process.readAllStandardError();
@@ -73,7 +73,7 @@ class E2e : public QObject {
     }
     void startService() {
         m_service.setProcessEnvironment(m_env);
-        m_service.start("/usr/bin/node", {REPO "/service/dist/taskview-service.mjs"});
+        m_service.start("/usr/bin/node", {REPO "/service/dist/omatask-service.mjs"});
         QVERIFY(m_service.waitForStarted());
     }
     void stopService() {
@@ -84,9 +84,9 @@ class E2e : public QObject {
 private slots:
     void initTestCase() {
         QQuickStyle::setStyle("Material");
-        m_env.insert("TASKVIEW_SOCKET", qEnvironmentVariable("E2E_SERVICE_SOCKET", m_dir.filePath("s.sock")));
-        m_env.insert("TASKVIEW_DATA_DIR", m_dir.filePath("data"));
-        m_env.insert("TASKVIEW_IMPORT_FROM", REPO "/service/test/sample-board.json");
+        m_env.insert("OMATASK_SOCKET", qEnvironmentVariable("E2E_SERVICE_SOCKET", m_dir.filePath("s.sock")));
+        m_env.insert("OMATASK_DATA_DIR", m_dir.filePath("data"));
+        m_env.insert("OMATASK_IMPORT_FROM", REPO "/service/test/sample-board.json");
         startService();
         m_translator = std::make_unique<Translator>(m_dir.filePath("language"));
         QCoreApplication::installTranslator(m_translator.get());

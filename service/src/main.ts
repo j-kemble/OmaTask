@@ -20,7 +20,7 @@ async function main(): Promise<void> {
     commands: createCommands(store),
     info: { version: VERSION, dataDir: directory, import: await readImportRecord(directory) },
   });
-  console.log(`[taskview] Serving ${directory} on ${socket}`);
+  console.log(`[omatask] Serving ${directory} on ${socket}`);
 
   let stopping = false;
   const stop = async () => {
@@ -36,6 +36,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error) => {
-  console.error("[taskview]", error);
+  console.error("[omatask]", error);
   process.exit(1);
 });

@@ -2,6 +2,9 @@
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
         <file alias="SafeLabel.qml">SafeLabel.qml</file>
+        <file alias="SafeButton.qml">SafeButton.qml</file>
+        <file alias="SafeComboBox.qml">SafeComboBox.qml</file>
+        <file alias="SafeMenuItem.qml">SafeMenuItem.qml</file>
         <file alias="AccentButton.qml">AccentButton.qml</file>
         <file alias="DueDatePicker.qml">DueDatePicker.qml</file>
         <file alias="TaskCard.qml">TaskCard.qml</file>
@@ -17,7 +20,8 @@
         <file alias="NotesDialog.qml">NotesDialog.qml</file>
         <file alias="QuickAddDialog.qml">QuickAddDialog.qml</file>
         <file alias="ConflictDialog.qml">ConflictDialog.qml</file>
-        <file alias="taskview-app.svg">../share/taskview-app.svg</file>
+        <file alias="UnsavedDialog.qml">UnsavedDialog.qml</file>
+        <file alias="omatask-app.svg">../share/omatask-app.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>
     </qresource>
