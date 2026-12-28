@@ -57,6 +57,8 @@ it("imports once, leaves the source alone, and keeps task numbers", async () => 
       listed("p2", path.join(home, "other"), "Other"),
       listed("p3", path.join(home, "paseo", "workspaces", "w"), "Temporary"),
       listed("p4", path.join(home, "again"), "other"),
+      listed("p5", `${home}/elsewhere/../app/`, "Same folder"),
+      listed("p6", `${home}/scratch/../paseo/workspaces/w`, "Also temporary"),
     ]),
   );
 
@@ -67,6 +69,7 @@ it("imports once, leaves the source alone, and keeps task numbers", async () => 
   expect(board.projects).toEqual([
     { id: "p1", name: "App", path: folder },
     { id: "p2", name: "Other", path: path.join(home, "other") },
+    { id: "p5", name: "Same folder", path: null },
   ]);
   expect(board.notice).toContain("Imported 1 tasks");
   expect(await fs.readFile(source, "utf8")).toBe(text);
@@ -102,6 +105,37 @@ it("says why a damaged board was not imported", async () => {
   expect(store.snapshot().notice).toContain("could not be imported");
   expect((await readImportRecord(data))?.error).toBeTruthy();
   await store.close();
+});
+
+it("discards unreadable mutation receipts from the source board", async () => {
+  await fs.writeFile(source, JSON.stringify({ ...pluginBoard(), applied: "old format" }));
+  const store = await open();
+  try {
+    expect(store.snapshot()).toMatchObject({ applied: [], tasks: [{ title: "From Paseo" }] });
+    expect(await readImportRecord(data)).toMatchObject({ tasks: 1, error: null });
+  } finally {
+    await store.close();
+  }
+});
+
+it("reports an import that is too large to save after reducing tasks", async () => {
+  const note = {
+    title: "Large note", body: "é".repeat(50_000),
+    createdBy: user, updatedBy: user, createdAt: "", updatedAt: "",
+  };
+  const notes = Array.from({ length: 220 }, (_, i) => ({ ...note, id: `N-${i + 1}` }));
+  const raw = JSON.stringify({ ...pluginBoard(), notes });
+  await fs.writeFile(source, raw);
+  const store = await open();
+  try {
+    expect(store.snapshot()).toMatchObject({ tasks: [], notes: [], notice: expect.stringContaining("too large") });
+    expect(await readImportRecord(data)).toMatchObject({
+      tasks: 0, notes: 0, error: expect.stringContaining("too large"),
+    });
+    expect(await fs.readFile(source, "utf8")).toBe(raw);
+  } finally {
+    await store.close();
+  }
 });
 
 it("imports again after a crash before the board was saved", async () => {

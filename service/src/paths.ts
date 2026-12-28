@@ -5,6 +5,10 @@ export const DIR_MODE = 0o700;
 export const FILE_MODE = 0o600;
 export const BOARD_FILENAME = "board.json";
 
+export function normalizeProjectPath(value: string): string {
+  return path.resolve(value);
+}
+
 type Env = Record<string, string | undefined>;
 
 /** The XDG rules ignore a relative path. */

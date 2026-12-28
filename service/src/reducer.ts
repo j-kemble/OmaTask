@@ -13,6 +13,7 @@ import {
   type Task,
 } from "./model";
 import type { BoardOp, Placement, TaskFields } from "./ops";
+import { normalizeProjectPath } from "./paths";
 
 export interface OpContext {
   actor: Actor;
@@ -24,7 +25,7 @@ export interface OpContext {
 
 export interface OpResult {
   board: Board;
-  /** Tasks the op created or changed. */
+  /** Tasks the op created, changed, or deleted. */
   taskIds: string[];
   columnId?: string;
   /** The note the op created or changed. */
@@ -69,7 +70,8 @@ function checkProject(others: readonly BoardProject[], next: BoardProject): void
     if (other.name.trim().toLowerCase() === name) {
       throw new BoardError(`There is already a project named "${other.name}"`);
     }
-    if (next.path !== null && other.path === next.path) {
+    if (next.path !== null && other.path !== null &&
+        normalizeProjectPath(other.path) === normalizeProjectPath(next.path)) {
       throw new BoardError(`The project "${other.name}" already uses the folder ${next.path}`);
     }
   }
@@ -140,14 +142,15 @@ function landing(board: Board, task: Task, column: Column, now: string) {
 }
 
 function checkBlockers(board: Board, taskId: string | null, blockedBy: readonly string[]): string[] {
+  if (blockedBy.length === 0) return [];
   const ids = unique(blockedBy);
+  const byId = new Map(board.tasks.map((task) => [task.id, task]));
   for (const id of ids) {
     if (id === taskId) throw new BoardError("A task cannot block itself");
-    findTask(board, id);
+    if (!byId.has(id)) throw new BoardError(`Task ${id} does not exist`);
   }
   if (taskId === null) return ids;
   // Following blockers from here must never lead back to this task.
-  const byId = new Map(board.tasks.map((task) => [task.id, task]));
   const seen = new Set<string>();
   const queue = [...ids];
   for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
@@ -397,36 +400,46 @@ function apply(board: Board, op: BoardOp, ctx: OpContext): OpResult {
     }
     case "task.archive":
     case "task.restore": {
-      const ids = unique(op.taskIds);
-      for (const id of ids) findTask(board, id);
       const archive = op.type === "task.archive";
+      const byId = new Map(board.tasks.map((task) => [task.id, task]));
+      const taskIds = unique(op.taskIds).filter((id) => {
+        const task = byId.get(id);
+        if (!task) throw new BoardError(`Task ${id} does not exist`);
+        return Boolean(task.archivedAt) !== archive;
+      });
+      const changed = new Set(taskIds);
       return {
         board: {
           ...board,
           tasks: board.tasks.map((task) => {
-            if (!ids.includes(task.id) || Boolean(task.archivedAt) === archive) return task;
+            if (!changed.has(task.id)) return task;
             const next = { ...task, archivedAt: archive ? ctx.now : null };
             return withActivity(next, ctx, archive ? "archived" : "restored");
           }),
         },
-        taskIds: ids,
+        taskIds,
       };
     }
     case "task.delete": {
-      const ids = unique(op.taskIds);
-      for (const id of ids) findTask(board, id);
+      const deleted = new Set(op.taskIds);
+      const taskIds = [...deleted];
+      const existing = new Set(board.tasks.map((task) => task.id));
+      for (const id of deleted) {
+        if (!existing.has(id)) throw new BoardError(`Task ${id} does not exist`);
+      }
+      const tasks: Task[] = [];
+      for (const task of board.tasks) {
+        if (deleted.has(task.id)) continue;
+        const blockedBy = task.blockedBy.filter((id) => !deleted.has(id));
+        if (blockedBy.length === task.blockedBy.length) tasks.push(task);
+        else {
+          tasks.push({ ...task, blockedBy });
+          taskIds.push(task.id);
+        }
+      }
       return {
-        board: {
-          ...board,
-          tasks: board.tasks
-            .filter((task) => !ids.includes(task.id))
-            .map((task) =>
-              task.blockedBy.some((id) => ids.includes(id))
-                ? { ...task, blockedBy: task.blockedBy.filter((id) => !ids.includes(id)) }
-                : task,
-            ),
-        },
-        taskIds: ids,
+        board: { ...board, tasks },
+        taskIds,
       };
     }
     case "comment.add": {
@@ -520,7 +533,13 @@ function apply(board: Board, op: BoardOp, ctx: OpContext): OpResult {
       const updated = { ...board, columns, tasks };
       const renamed =
         next.name === column.name ? updated : matchColumnId(updated, column.id, ctx.newId);
-      return { board: renamed, taskIds, columnId: columnById(renamed, column.id)!.id };
+      return {
+        board: renamed,
+        taskIds: renamed === updated
+          ? taskIds
+          : renamed.tasks.filter((task, index) => task !== board.tasks[index]).map((task) => task.id),
+        columnId: columnById(renamed, column.id)!.id,
+      };
     }
     case "column.move": {
       const column = findColumn(board, op.columnId);
@@ -580,7 +599,10 @@ function apply(board: Board, op: BoardOp, ctx: OpContext): OpResult {
       const updated = { ...board, priorities };
       const renamed =
         next.name === priority.name ? updated : matchPriorityId(updated, next, ctx.newId);
-      return { board: renamed, taskIds: [] };
+      const taskIds = renamed === updated
+        ? []
+        : renamed.tasks.filter((task, index) => task !== board.tasks[index]).map((task) => task.id);
+      return { board: renamed, taskIds };
     }
     case "priority.move": {
       const priority = findPriority(board, op.priorityId);
@@ -631,15 +653,16 @@ function apply(board: Board, op: BoardOp, ctx: OpContext): OpResult {
       checkProject(board.projects.filter((other) => other !== project), next);
       const projects = board.projects.map((other) => (other === project ? next : other));
       // Not an edit of the tasks, so it leaves no trace in them.
+      const taskIds: string[] = [];
       const tasks =
         next.name === project.name
           ? board.tasks
-          : board.tasks.map((task) =>
-              task.project?.id === project.id
-                ? { ...task, project: { id: project.id, name: next.name } }
-                : task,
-            );
-      return { board: { ...board, projects, tasks }, taskIds: [], projectId: project.id };
+          : board.tasks.map((task) => {
+              if (task.project?.id !== project.id) return task;
+              taskIds.push(task.id);
+              return { ...task, project: { id: project.id, name: next.name } };
+            });
+      return { board: { ...board, projects, tasks }, taskIds, projectId: project.id };
     }
     case "project.delete": {
       const project = findProject(board, op.projectId);

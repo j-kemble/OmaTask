@@ -1,4 +1,4 @@
-import { resolve as resolvePath } from "node:path";
+import { isAbsolute, resolve as resolvePath } from "node:path";
 import { z } from "zod";
 import {
   type Actor,
@@ -10,7 +10,8 @@ import {
   NO_PRIORITY,
   type Note,
   noteLabel,
-  openBlockers,
+  openBlockerIds,
+  openTaskOrder,
   type Priority,
   priorityById,
   type Task,
@@ -29,6 +30,7 @@ import {
   titleSchema,
 } from "./ops";
 import { BoardError } from "./reducer";
+import { normalizeProjectPath } from "./paths";
 import type { BoardStore } from "./store";
 
 /** Who runs a command, and from which folder. */
@@ -239,26 +241,34 @@ const taskProject = ({ id, name }: BoardProject): TaskProject => ({ id, name });
 
 /** The project whose folder holds `cwd`, taking the deepest when folders nest. */
 function projectAt(board: Board, cwd: string): TaskProject | null {
-  const holding = board.projects.filter(
-    ({ path }) => path !== null && (cwd === path || cwd.startsWith(path === "/" ? "/" : `${path}/`)),
-  );
-  const deepest = holding.sort((a, b) => b.path!.length - a.path!.length)[0];
+  let deepest: BoardProject | undefined;
+  let depth = 0;
+  for (const project of board.projects) {
+    if (project.path === null || !isAbsolute(project.path)) continue;
+    const path = normalizeProjectPath(project.path);
+    if (path.length > depth && (cwd === path || cwd.startsWith(path === "/" ? "/" : `${path}/`))) {
+      deepest = project;
+      depth = path.length;
+    }
+  }
   return deepest ? taskProject(deepest) : null;
 }
 
 function formatProjects(board: Board): string {
   if (board.projects.length === 0) return "No projects.";
+  const counts = new Map<string, number>();
+  for (const { project, archivedAt } of board.tasks) {
+    if (project && !archivedAt) counts.set(project.id, (counts.get(project.id) ?? 0) + 1);
+  }
   const lines = board.projects.map((project) => {
-    const count = board.tasks.filter(
-      (task) => task.project?.id === project.id && !task.archivedAt,
-    ).length;
+    const count = counts.get(project.id) ?? 0;
     const tasks = `${count} task${count === 1 ? "" : "s"}`;
     return `- ${project.name} (${project.id})  ${project.path ?? "no folder"} · ${tasks}`;
   });
   return [`Projects: ${board.projects.length}`, ...lines].join("\n");
 }
 
-function formatTaskSummary(board: Board, task: Task): string {
+function formatTaskSummary(task: Task, openOrder: ReadonlyMap<string, number>): string {
   const meta: string[] = [];
   if (task.priority !== NO_PRIORITY) meta.push(`[${task.priority}]`);
   if (task.project) meta.push(`project:${task.project.name}`);
@@ -269,9 +279,9 @@ function formatTaskSummary(board: Board, task: Task): string {
     const doneCount = task.checklist.filter((item) => item.done).length;
     meta.push(`checklist:${doneCount}/${task.checklist.length}`);
   }
-  const blockers = openBlockers(board, task);
+  const blockers = openBlockerIds(openOrder, task);
   if (blockers.length > 0) {
-    meta.push(`blocked:${blockers.map((b) => b.id).join(",")}`);
+    meta.push(`blocked:${blockers.join(",")}`);
   }
   if (task.archivedAt) meta.push("[archived]");
   const tail = meta.length > 0 ? `  ${meta.join(" · ")}` : "";
@@ -289,9 +299,10 @@ function formatActor(actor: Actor): string {
     : `${actor.name} (${actor.kind})`;
 }
 
-function formatTaskDetail(board: Board, task: Task): string {
+function formatTaskDetail(
+  board: Board, task: Task, byId: ReadonlyMap<string, Task>, blocks: readonly Task[],
+): string {
   const column = board.columns.find((c) => c.id === task.columnId);
-  const byId = new Map(board.tasks.map((t) => [t.id, t]));
   const status = task.archivedAt ? "archived" : task.completedAt ? "completed" : "open";
   const lines: string[] = [
     `# ${task.id}: ${task.title}`,
@@ -325,7 +336,6 @@ function formatTaskDetail(board: Board, task: Task): string {
   });
   lines.push("", "Blocked by:", ...(blockerLines.length ? blockerLines : ["(none)"]));
 
-  const blocks = board.tasks.filter((other) => other.blockedBy.includes(task.id));
   const blocksLines = blocks.map((other) => {
     const st = other.archivedAt ? "archived" : other.completedAt ? "done" : "open";
     return `- ${other.id} [${st}] ${other.title}`;
@@ -514,13 +524,16 @@ export function createCommands(store: BoardStore): Command[] {
           lines.push(`Tasks ${offset + 1}-${next} of ${total}.${more}`);
         }
 
+        const openOrder = page.some((task) => task.blockedBy.length > 0)
+          ? openTaskOrder(board)
+          : new Map<string, number>();
         for (const col of board.columns) {
           const tasks = page.filter((task) => task.columnId === col.id);
           if (tasks.length === 0) continue;
           const all = matchedByColumn.get(col.id)!.length;
           const count = tasks.length < all ? `${tasks.length} of ${all}` : String(all);
           lines.push("", `## ${col.name} (${col.id}) [${count}]`);
-          for (const task of tasks) lines.push(formatTaskSummary(board, task));
+          for (const task of tasks) lines.push(formatTaskSummary(task, openOrder));
         }
 
         return { text: lines.join("\n"), data: { total, tasks: page } };
@@ -535,7 +548,7 @@ export function createCommands(store: BoardStore): Command[] {
     input: z.object({
       ids: z.array(z.string().min(1)).min(1).max(LIMITS.batch).describe('Task IDs to fetch (e.g. ["T-1"]).'),
     }),
-    async execute(input, caller) {
+    async execute(input) {
         const board = store.snapshot();
         const byId = new Map(board.tasks.map((t) => [t.id, t]));
         const missing = input.ids.filter((id) => !byId.has(id));
@@ -544,7 +557,13 @@ export function createCommands(store: BoardStore): Command[] {
         }
         const uniqueIds = [...new Set(input.ids)];
         const tasks = uniqueIds.map((id) => byId.get(id)!);
-        const text = tasks.map((task) => formatTaskDetail(board, task)).join("\n\n---\n\n");
+        const blocking = new Map(uniqueIds.map((id) => [id, [] as Task[]]));
+        for (const task of board.tasks) {
+          for (const id of new Set(task.blockedBy)) blocking.get(id)?.push(task);
+        }
+        const text = tasks.map((task) =>
+          formatTaskDetail(board, task, byId, blocking.get(task.id)!),
+        ).join("\n\n---\n\n");
         return { text, data: { tasks } };
     },
   });
@@ -715,12 +734,13 @@ export function createCommands(store: BoardStore): Command[] {
       ...positionFields,
     }),
     async execute(input, caller) {
-        const ids = [...new Set(input.ids)];
+        const group = new Set(input.ids);
+        const ids = [...group];
         const result = await store.applyMany((board) => {
           const column = resolveColumn(board, input.column);
           const others = columnTasks(board, column.id)
             .map((t) => t.id)
-            .filter((id) => !ids.includes(id));
+            .filter((id) => !group.has(id));
           const first = resolvePlacement(others, input);
           // The rest follow the first, so the group keeps its order.
           return ids.map((taskId, index) => ({
@@ -838,16 +858,21 @@ export function createCommands(store: BoardStore): Command[] {
             : input.action === "restore"
               ? "task.restore"
               : "task.delete";
-        const result = await store.apply({ type: opType, taskIds: input.ids }, actor, {
+        const { taskIds } = await store.apply({ type: opType, taskIds: input.ids }, actor, {
           signal: caller.signal,
         });
-        const verb =
-          input.action === "archive"
-            ? "Archived"
-            : input.action === "restore"
-              ? "Restored"
-              : "Deleted";
-        return `${verb}: ${result.taskIds.join(", ")}.`;
+        const requested = [...new Set(input.ids)];
+        if (input.action === "delete") return `Deleted: ${requested.join(", ")}.`;
+
+        const changed = new Set(taskIds);
+        const unchanged = requested.filter((id) => !changed.has(id));
+        const archive = input.action === "archive";
+        const lines: string[] = [];
+        if (taskIds.length > 0) lines.push(`${archive ? "Archived" : "Restored"}: ${taskIds.join(", ")}.`);
+        if (unchanged.length > 0) {
+          lines.push(`Already ${archive ? "archived" : "active"}: ${unchanged.join(", ")}.`);
+        }
+        return lines.join("\n");
     },
   });
 

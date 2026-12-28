@@ -200,6 +200,7 @@ describe("server/store", () => {
     expect(store.snapshot()).toBe(before);
     expect(store.snapshot().tasks).toHaveLength(1);
     expect(notifications).toEqual([]);
+    expect(await fs.readFile(`${file}.revision`, "utf8")).toBe(`${before.id} ${before.revision}\n`);
 
     // Temp file was cleaned up
     const entries = await fs.readdir(tmpDir);
@@ -215,6 +216,21 @@ describe("server/store", () => {
     expect(store.snapshot().tasks).toHaveLength(2);
     expect(notifications).toEqual([2]);
     await store.close();
+  });
+
+  it("does not write a board before the store loads it and acquires its lock", async () => {
+    const file = path.join(tmpDir, "board.json");
+    const store = createBoardStore({ file });
+    try {
+      await expect(store.apply({ type: "task.create", fields: { title: "Too early" } }, USER))
+        .rejects.toThrow("Load the board store");
+      await expect(fs.stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+      await store.load();
+      const result = await store.apply({ type: "task.create", fields: { title: "After load" } }, USER);
+      expect(result.taskIds).toEqual(["T-1"]);
+    } finally {
+      await store.close();
+    }
   });
 
   it("turns each saved board into text once, and gives that text out", async () => {

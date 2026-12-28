@@ -1,5 +1,6 @@
 // The OmaTask board from a terminal. Asks the service, which is the only writer.
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -57,7 +58,7 @@ function valueOf(text: string): string {
 function parseArguments(argv: readonly string[]): Arguments {
   const result: Arguments = {
     words: [],
-    options: {},
+    options: Object.create(null),
     json: false,
     summary: false,
     help: false,
@@ -84,7 +85,9 @@ function parseArguments(argv: readonly string[]): Arguments {
     const equals = arg.indexOf("=");
     const key = arg.slice(2, equals === -1 ? undefined : equals);
     const raw = equals === -1 ? argv[(index += 1)] : arg.slice(equals + 1);
-    if (raw === undefined) throw new UsageError(`--${key} needs a value`);
+    if (raw === undefined || (equals === -1 && raw.startsWith("--"))) {
+      throw new UsageError(`--${key} needs a value`);
+    }
     const value = valueOf(raw);
     if (key === "as") {
       result.as = value;
@@ -122,7 +125,7 @@ function positional(command: string, words: readonly string[]): Record<string, s
     case "comment":
       return { id: first, ...(rest.length ? { body: rest.map(valueOf).join(" ") } : {}) };
     case "create":
-      return only({ title: first });
+      return only({ title: valueOf(first) });
     case "update":
     case "checklist":
       return only({ id: first });
@@ -159,8 +162,8 @@ function print(text: string): void {
   process.stdout.write(`${process.stdout.isTTY ? forTerminal(text) : text}\n`);
 }
 
-function printJson(json: string): void {
-  process.stdout.write(`${process.stdout.isTTY ? jsonForTerminal(json) : json}\n`);
+function printJson(json: string): boolean {
+  return process.stdout.write(`${process.stdout.isTTY ? jsonForTerminal(json) : json}\n`);
 }
 
 function complain(text: string): void {
@@ -207,7 +210,9 @@ async function main(argv: readonly string[]): Promise<number> {
       printJson(JSON.stringify((await request(socket, "board.get", {})).board));
       return 0;
     case "watch":
-      await watch(socket, [summary ? "summary" : "board"], printJson);
+      await watch(socket, [summary ? "summary" : "board"], async (line) => {
+        if (!printJson(line)) await once(process.stdout, "drain");
+      });
       complain("The service stopped.");
       return 1;
     case "status": {
@@ -246,7 +251,10 @@ async function main(argv: readonly string[]): Promise<number> {
     const extra = words[0] ?? Object.keys(options)[0];
     if (extra) throw new UsageError(`Put "${extra}" in the JSON object too`);
   } else {
-    body = { args: { ...positional(command, words), ...options } };
+    const fromWords = positional(command, words);
+    const duplicate = Object.keys(options).find((key) => Object.hasOwn(fromWords, key));
+    if (duplicate !== undefined) throw new UsageError(`--${duplicate} was already given positionally`);
+    body = { args: { ...fromWords, ...options } };
   }
   return ask(socket, { command, ...body }, json, as);
 }

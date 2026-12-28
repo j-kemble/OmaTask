@@ -56,18 +56,20 @@ function typed(schema: JsonSchema, text: string): unknown {
 /** Options are matched without regard for how their words are joined: `--due-date`, `--dueDate`. */
 const plain = (key: string) => key.replaceAll("-", "").toLowerCase();
 
-export function fitArguments(
+function fitArguments(
   name: string,
   schema: JsonSchema,
   args: Record<string, string | string[]>,
 ): Record<string, unknown> {
   const properties = schema.properties ?? {};
+  const keys = new Map(Object.keys(properties).map((key) => [plain(key), key]));
   const input: Record<string, unknown> = {};
   for (const [given, value] of Object.entries(args)) {
-    const key = Object.keys(properties).find((candidate) => plain(candidate) === plain(given));
+    const key = keys.get(plain(given));
     if (key === undefined) {
       throw new Error(`Unknown option --${given}. See: omatask help ${name}`);
     }
+    if (Object.hasOwn(input, key)) throw new Error(`--${given} was given more than once`);
     const property = properties[key]!;
     const values = [value].flat();
     if (accepts(property, "array")) {
@@ -83,8 +85,15 @@ export function fitArguments(
   return input;
 }
 
+const inputSchemas = new WeakMap<Command, JsonSchema>();
+
 function inputSchema(command: Command): JsonSchema {
-  return z.toJSONSchema(command.input, { io: "input" }) as JsonSchema;
+  let schema = inputSchemas.get(command);
+  if (!schema) {
+    schema = z.toJSONSchema(command.input, { io: "input" }) as JsonSchema;
+    inputSchemas.set(command, schema);
+  }
+  return schema;
 }
 
 /** `create` takes a list of tasks. In a shell, the options describe one. */

@@ -28,7 +28,7 @@ export type BoardListener = (board: Board, change: BoardChange) => void;
 export interface FirstBoard {
   board: Board;
   /** Called once the board is on disk, so that a crash before then leaves everything to do again. */
-  saved(): Promise<void>;
+  saved(board: Board, error?: string): Promise<void>;
 }
 
 export interface BoardStoreOptions {
@@ -49,14 +49,18 @@ export interface ApplyOptions {
   origin?: Origin;
 }
 
+interface SavedOpResult extends OpResult {
+  revision: number;
+}
+
 export interface BoardStore {
   load(): Promise<Board>;
   snapshot(): Board;
   /** `snapshot()` as JSON. The text that was saved, so that a change is turned into text once. */
   snapshotText(): string;
   session(): Session;
-  apply(op: BoardOpInput, actor: Actor, options?: ApplyOptions): Promise<OpResult>;
-  applyMany(source: OpsSource, actor: Actor, options?: ApplyOptions): Promise<OpResult>;
+  apply(op: BoardOpInput, actor: Actor, options?: ApplyOptions): Promise<SavedOpResult>;
+  applyMany(source: OpsSource, actor: Actor, options?: ApplyOptions): Promise<SavedOpResult>;
   subscribe(listener: BoardListener): () => void;
   close(): Promise<void>;
 }
@@ -253,21 +257,30 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   }
 
   /** Makes `next` the current board. `json` is its text. */
-  function adopt(next: Board, json: string): void {
+  function adopt(next: Board, json: string, bytes = fileBytes(json)): void {
     board = next;
     boardJson = json;
-    savedBytes = fileBytes(json);
+    savedBytes = bytes;
   }
 
   /**
    * Notes the revision beside the board before writing it. A board file that is older, or another
    * board, is a restored copy, in which task IDs given out since can name other tasks.
    */
-  async function write(next: Board, json: string): Promise<void> {
+  async function write(next: Board, json: string, bytes?: number): Promise<void> {
     await fs.mkdir(path.dirname(file), { recursive: true, mode: DIR_MODE });
     await fs.writeFile(revisionFile, `${next.id} ${next.revision}\n`, { mode: FILE_MODE });
-    await writeAtomic(file, `${json}\n`);
-    adopt(next, json);
+    try {
+      await writeAtomic(file, `${json}\n`);
+    } catch (error) {
+      if (boardJson !== null) {
+        // The previous board is still committed. Keep its identity on the next start.
+        await fs.writeFile(revisionFile, `${board.id} ${board.revision}\n`, { mode: FILE_MODE })
+          .catch((err) => console.error("[omatask] Could not restore board revision:", err));
+      }
+      throw error;
+    }
+    adopt(next, json, bytes);
   }
 
   async function isRestoredCopy(loaded: Board): Promise<boolean> {
@@ -335,8 +348,13 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
         // Without an ID it gets a new one, so that nothing meant for its source reaches it.
         const usable =
           first && (await makeUsable({ ...first.board, id: "" }, `${JSON.stringify(first.board)}\n`));
-        const saved = usable ?? (await save({ ...createDefaultBoard(), id: randomUUID() }));
-        await first?.saved();
+        const error = first && !usable ? "The source board is too large to import." : undefined;
+        const saved = usable ?? (await save({
+          ...createDefaultBoard(),
+          id: randomUUID(),
+          notice: error ?? null,
+        }));
+        await first?.saved(saved, error);
         return saved;
       }
       throw err;
@@ -401,20 +419,26 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     source: OpsSource,
     actor: Actor,
     { signal, origin }: ApplyOptions = {},
-  ): Promise<OpResult> {
+  ): Promise<SavedOpResult> {
     if (closed) return Promise.reject(new Error("Board store is closed"));
     return enqueue(async () => {
       if (signal?.aborted) throw new Error("The call was canceled");
+      if (!session.id) throw new Error("Load the board store before applying changes");
       if (origin) {
         const { boardId, sessionId, since, targets } = origin;
         if (
           boardId !== board.id ||
           wasRolledBack(sessionId, since, session) ||
-          namesOtherTask(targets, [...board.tasks, ...board.notes])
+          (Object.keys(targets).length > 0 &&
+            (namesOtherTask(targets, board.tasks) || namesOtherTask(targets, board.notes)))
         ) {
           throw new BoardError("This board has been replaced. Check it before you try again.");
         }
-        if (board.applied.some(({ id }) => id === origin.mutationId)) return { board, taskIds: [] };
+        const receipt = board.applied.find(({ id }) => id === origin.mutationId);
+        if (receipt) {
+          const { id, taskIds = [], ...result } = receipt;
+          return { board, taskIds, ...result };
+        }
         if (since < board.forgotten) {
           throw new BoardError(
             "Too much has changed to tell whether this was saved. Check the board, and add it again if it is missing.",
@@ -422,32 +446,35 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
         }
       }
       const ops = typeof source === "function" ? source(board) : source;
-      if (ops.length === 0) return { board, taskIds: [] };
+      if (ops.length === 0) return { board, revision: board.revision, taskIds: [] };
       const ctx: OpContext = { actor, now: getNow(), newId: getNewId };
       let current = board;
-      const taskIds: string[] = [];
+      const changedTasks = new Set<string>();
       let columnId: string | undefined;
       let noteId: string | undefined;
       let projectId: string | undefined;
-      const noteIds: string[] = [];
+      const changedNotes = new Set<string>();
 
       for (const rawOp of ops) {
         const op = parseOp(rawOp);
         const result = applyOp(current, op, ctx);
         current = result.board;
-        for (const id of result.taskIds) {
-          if (!taskIds.includes(id)) taskIds.push(id);
-        }
-        if (result.columnId !== undefined) {
-          columnId = result.columnId;
-        }
+        for (const id of result.taskIds) changedTasks.add(id);
+        columnId = result.columnId ?? columnId;
         noteId = result.noteId ?? noteId;
         projectId = result.projectId ?? projectId;
-        if (result.noteId !== undefined) noteIds.push(result.noteId);
+        if (result.noteId !== undefined) changedNotes.add(result.noteId);
       }
 
+      const result = {
+        revision: current.revision,
+        taskIds: [...changedTasks],
+        ...(columnId !== undefined ? { columnId } : {}),
+        ...(noteId !== undefined ? { noteId } : {}),
+        ...(projectId !== undefined ? { projectId } : {}),
+      };
       if (origin) {
-        const all = [...current.applied, { id: origin.mutationId, revision: current.revision }];
+        const all = [...current.applied, { id: origin.mutationId, ...result }];
         const applied = all.slice(-REMEMBERED_MUTATIONS);
         const forgotten = all.at(-REMEMBERED_MUTATIONS - 1)?.revision ?? current.forgotten;
         current = { ...current, applied, forgotten };
@@ -457,19 +484,13 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       if (bytes > LIMITS.boardBytes && bytes > savedBytes) {
         throw new BoardError("The board is full. Delete archived tasks or notes to make room.");
       }
-      await write(current, json);
-      notify(board, { taskIds, noteIds, actor });
-      return {
-        board,
-        taskIds,
-        ...(columnId !== undefined ? { columnId } : {}),
-        ...(noteId !== undefined ? { noteId } : {}),
-        ...(projectId !== undefined ? { projectId } : {}),
-      };
+      await write(current, json, bytes);
+      notify(board, { taskIds: result.taskIds, noteIds: [...changedNotes], actor });
+      return { board, ...result };
     });
   }
 
-  function apply(op: BoardOpInput, actor: Actor, options?: ApplyOptions): Promise<OpResult> {
+  function apply(op: BoardOpInput, actor: Actor, options?: ApplyOptions): Promise<SavedOpResult> {
     return applyMany([op], actor, options);
   }
 

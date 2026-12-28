@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { actorSchema, LIMITS, projectSchema, toneSchema } from "./model";
+import { normalizeProjectPath } from "./paths";
 
 /** `Date` reads years below 100 as 19xx, and no task is due before computers kept time. */
-export const FIRST_DUE_DATE = "1970-01-01";
+const FIRST_DUE_DATE = "1970-01-01";
 
 /** A real date from `FIRST_DUE_DATE` on. */
 export function isCalendarDate(value: string): boolean {
@@ -21,14 +22,14 @@ const projectPathSchema = z
   .string()
   .max(LIMITS.projectPath)
   .refine((value) => value.startsWith("/"), "Use an absolute path")
-  .transform((value) => value.replace(/\/+$/, "") || "/");
+  .transform(normalizeProjectPath);
 const checklistTextSchema = z.string().trim().min(1).max(LIMITS.checklistText);
 
 /**
  * Where a task lands in its column. An anchor (`beforeId`/`afterId`) names a task in that column, so
  * concurrent edits elsewhere cannot shift the target.
  */
-export const placementSchema = z.union([
+const placementSchema = z.union([
   z.literal("top"),
   z.literal("bottom"),
   z.object({ beforeId: z.string() }),
@@ -36,7 +37,7 @@ export const placementSchema = z.union([
 ]);
 export type Placement = z.infer<typeof placementSchema>;
 
-export const taskFieldsSchema = z.object({
+const taskFieldsSchema = z.object({
   title: titleSchema,
   description: z.string().max(LIMITS.description),
   /** ID of one of the board's priorities, or `NO_PRIORITY`. */

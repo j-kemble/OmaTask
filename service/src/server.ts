@@ -19,6 +19,7 @@ export const MAX_REQUEST_BYTES = 5 * 1024 * 1024;
 /** Requests of one connection that are worked on at the same time. */
 export const MAX_ANSWERING = 8;
 const NEWLINE = 0x0a;
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 type ErrorCode = "refused" | "invalid" | "unknown_method" | "internal";
 
@@ -121,7 +122,7 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
       summaryText = {
         board,
         day,
-        key: JSON.stringify(values),
+        key: JSON.stringify([day, values]),
         line: JSON.stringify({ event: "summary", data: summary }),
       };
     }
@@ -133,7 +134,8 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
     private chunks: Buffer[] = [];
     private size = 0;
     /** Requests that were read and not started yet. */
-    private waiting: string[] = [];
+    private waiting: Buffer[] = [];
+    private nextRequest = 0;
     private starting = false;
     private answering = 0;
     private ended = false;
@@ -165,6 +167,7 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
       socket.on("error", () => socket.destroy());
       socket.on("close", () => {
         this.waiting = [];
+        this.nextRequest = 0;
         this.abort.abort();
         connections.delete(this);
       });
@@ -213,14 +216,14 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
     private receive(chunk: Buffer): void {
       let start = 0;
       for (let end = chunk.indexOf(NEWLINE); end !== -1; end = chunk.indexOf(NEWLINE, start)) {
-        this.chunks.push(chunk.subarray(start, end));
+        const piece = chunk.subarray(start, end);
         this.size += end - start;
         if (this.tooLong()) return;
-        const line = Buffer.concat(this.chunks).toString("utf8");
+        const line = this.chunks.length ? Buffer.concat([...this.chunks, piece], this.size) : piece;
         this.chunks = [];
         this.size = 0;
         start = end + 1;
-        if (line.trim()) this.waiting.push(line);
+        if (line.length > 0) this.waiting.push(line);
       }
       if (start < chunk.length) {
         this.chunks.push(chunk.subarray(start));
@@ -236,19 +239,28 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
       if (this.starting) return;
       this.starting = true;
       try {
-        while (this.waiting.length > 0 && !this.full && this.answering < MAX_ANSWERING) {
+        while (this.hasWaiting() && !this.full && this.answering < MAX_ANSWERING) {
           // Nobody would get the answer, so a change here would be one the client never hears of.
           if (this.socket.destroyed || this.socket.writableEnded) {
             this.waiting = [];
+            this.nextRequest = 0;
             return;
           }
-          void this.answer(this.waiting.shift()!);
+          void this.answer(this.waiting[this.nextRequest++]!);
         }
       } finally {
         this.starting = false;
       }
-      if (this.waiting.length > 0) this.socket.pause();
-      else if (this.socket.isPaused()) this.socket.resume();
+      if (this.hasWaiting()) this.socket.pause();
+      else {
+        this.waiting = [];
+        this.nextRequest = 0;
+        if (this.socket.isPaused()) this.socket.resume();
+      }
+    }
+
+    private hasWaiting(): boolean {
+      return this.nextRequest < this.waiting.length;
     }
 
     private tooLong(): boolean {
@@ -257,34 +269,43 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
       return true;
     }
 
-    private async answer(line: string): Promise<void> {
+    private async answer(line: Buffer): Promise<void> {
       this.answering += 1;
       let id: string | number | null = null;
       try {
+        let text: string;
+        try {
+          text = utf8.decode(line);
+        } catch {
+          throw new RequestError("invalid", "The request is not valid UTF-8");
+        }
+        if (!text.trim()) return;
         let raw: unknown;
         try {
-          raw = JSON.parse(line);
+          raw = JSON.parse(text);
         } catch {
           throw new RequestError("invalid", "The request is not valid JSON");
         }
         const given = (raw as { id?: unknown } | null)?.id;
         if (typeof given === "string" || typeof given === "number") id = given;
         const { method, params } = parse(requestSchema, raw);
-        const result = await this.handle(method, params);
+        const handled = this.handle(method, params);
+        const result = handled instanceof Promise ? await handled : handled;
         this.write(typeof result === "string" ? `{"id":${JSON.stringify(id)},"result":${result}}` : JSON.stringify({ id, result }));
       } catch (error) {
         this.write(JSON.stringify({ id, error: describe(error) }));
+      } finally {
+        // After the answer, so that a subscriber knows it is subscribed before the first event.
+        this.push();
+        this.answering -= 1;
+        // A paused socket learns only from a failed write that its client is gone.
+        if (!this.starting && this.hasWaiting()) setImmediate(() => this.work());
+        this.endWhenDone();
       }
-      // After the answer, so that a subscriber knows it is subscribed before the first event.
-      this.push();
-      this.answering -= 1;
-      // Later, because a paused socket learns only from a failed write that its client is gone.
-      if (this.waiting.length > 0) setImmediate(() => this.work());
-      this.endWhenDone();
     }
 
     /** The result, or its JSON when that is already at hand. */
-    private async handle(method: string, params: Record<string, unknown>): Promise<unknown> {
+    private handle(method: string, params: Record<string, unknown>): unknown {
       switch (method) {
         case "hello":
           return { protocol: PROTOCOL, ...info, session: store.session() };
@@ -302,12 +323,13 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
         }
         case "apply": {
           const { op, origin } = parseApply(params);
-          const { board, taskIds, columnId, noteId, projectId } = await store.apply(
+          return store.apply(
             op as BoardOpInput,
             USER,
-            { origin },
-          );
-          return { revision: board.revision, taskIds, columnId, noteId, projectId };
+            { origin, signal: this.abort.signal },
+          ).then(({ revision, taskIds, columnId, noteId, projectId }) => ({
+            revision, taskIds, columnId, noteId, projectId,
+          }));
         }
         case "command":
           return runCommand(commands, parse(commandRequestSchema, params), this.abort.signal);
@@ -317,7 +339,7 @@ export async function startServer(options: ServerOptions): Promise<BoardServer> 
     }
 
     private endWhenDone(): void {
-      if (this.ended && this.answering === 0 && this.waiting.length === 0) this.socket.end();
+      if (this.ended && this.answering === 0 && !this.hasWaiting()) this.socket.end();
     }
   }
 

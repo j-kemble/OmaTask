@@ -108,10 +108,38 @@ it("reads requests that arrive in pieces, and several in one piece", async () =>
   expect([(await next()).id, (await next()).id].sort()).toEqual([2, 3]);
 });
 
+it("rejects malformed UTF-8 without replacing bytes in a board edit", async () => {
+  const { socket, next } = await connect();
+  socket.write(Buffer.concat([
+    Buffer.from('{"id":1,"method":"apply","params":{"op":{"type":"task.create","fields":{"title":"'),
+    Buffer.from([0xff]),
+    Buffer.from('"}}}}\n'),
+  ]));
+  expect(await next()).toMatchObject({
+    id: null,
+    error: { code: "invalid", message: expect.stringContaining("UTF-8") },
+  });
+  expect(store.snapshot().tasks).toEqual([]);
+});
+
 it("still answers a client that has closed its side", async () => {
   const { socket, next } = await connect();
   socket.end('{"id":1,"method":"hello"}\n');
   expect((await next()).id).toBe(1);
+});
+
+it("acknowledges each pipelined subscription before sending its initial event", async () => {
+  const { socket, next } = await connect();
+  socket.write([
+    { id: 1, method: "hello" },
+    { id: 2, method: "subscribe", params: { topics: ["summary"] } },
+    { id: 3, method: "subscribe", params: { topics: ["board"] } },
+  ].map((message) => JSON.stringify(message)).join("\n") + "\n");
+  expect(await next()).toMatchObject({ id: 1 });
+  expect(await next()).toEqual({ id: 2, result: { topics: ["summary"] } });
+  expect(await next()).toMatchObject({ event: "summary" });
+  expect(await next()).toEqual({ id: 3, result: { topics: ["board"] } });
+  expect(await next()).toMatchObject({ event: "board", data: { change: null } });
 });
 
 it("closes the connection on an endless request", async () => {
@@ -168,6 +196,19 @@ it("gives a slow reader the latest board and everything that changed", async () 
   expect(messages).toEqual([]);
 });
 
+it("reports surviving tasks whose references are changed by another operation", async () => {
+  await store.apply(create("Blocker"), agent);
+  await store.apply({ type: "task.create", fields: { title: "Waiting", blockedBy: ["T-1"] } }, agent);
+  const { send, next } = await connect();
+  send({ id: 1, method: "subscribe", params: { topics: ["board"] } });
+  await next();
+  await next();
+  await store.apply({ type: "task.delete", taskIds: ["T-1"] }, agent);
+  expect((await next()).data.change).toEqual({
+    taskIds: ["T-1", "T-2"], noteIds: [], byAgent: ["T-1", "T-2"],
+  });
+});
+
 it("leaves requests waiting while their client does not read the answers", async () => {
   for (let index = 0; index < 20; index += 1) {
     await store.apply({ type: "note.create", body: "x".repeat(50_000) }, agent);
@@ -196,7 +237,7 @@ it("does not start the waiting requests of a client that is gone", async () => {
   const gate = new Promise<void>((resolve) => (release = resolve));
   const applied = vi.spyOn(store, "apply").mockImplementation(async () => {
     await gate;
-    return { board: store.snapshot(), taskIds: [] };
+    return { board: store.snapshot(), revision: store.snapshot().revision, taskIds: [] };
   });
   const { socket, send } = await connect();
   for (let id = 0; id < MAX_ANSWERING * 3; id += 1) {
@@ -253,6 +294,8 @@ it("sends new counts when the day changes, without any edit", async () => {
     await next();
     expect((await next()).data).toMatchObject({ dueToday: 1, overdue: 0 });
     clock = new Date(2026, 11, 25, 0, 1);
+    expect((await next()).data).toMatchObject({ dueToday: 0, overdue: 1 });
+    clock = new Date(2026, 11, 26, 0, 1);
     expect((await next()).data).toMatchObject({ dueToday: 0, overdue: 1 });
   } finally {
     await other.close();

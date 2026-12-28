@@ -6,7 +6,8 @@ import {
   columnTasks,
   createDefaultBoard,
   LIMITS,
-  openBlockers,
+  openBlockerIds,
+  openTaskOrder,
 } from "../src/model";
 import { type BoardOp, boardOpSchema } from "../src/ops";
 import { applyOp, BoardError, type OpContext } from "../src/reducer";
@@ -239,7 +240,7 @@ describe("shared/reducer", () => {
     // Blockers: T-1 blocked by T-2, T-2 blocked by T-3 -> T-3 blocked by T-1 is a 3-cycle!
     board = run(board, { type: "task.update", taskId: "T-1", fields: { blockedBy: ["T-2"] } }).board;
     board = run(board, { type: "task.update", taskId: "T-2", fields: { blockedBy: ["T-3"] } }).board;
-    expect(openBlockers(board, board.tasks[0]!).map((t) => t.id)).toEqual(["T-2"]);
+    expect(openBlockerIds(openTaskOrder(board), board.tasks[0]!)).toEqual(["T-2"]);
     expect(() =>
       run(board, { type: "task.update", taskId: "T-3", fields: { blockedBy: ["T-1"] } }),
     ).toThrow(/block each other/);
@@ -333,10 +334,10 @@ describe("shared/reducer", () => {
       fields: { title: "Blocked", blockedBy: ["T-1"] },
     }).board;
 
-    // Archiving removes blocker from openBlockers
+    // Archiving removes the blocker from the open blocker list.
     board = run(board, { type: "task.archive", taskIds: ["T-1", "T-1"] }).board;
     expect(board.tasks[0]!.archivedAt).not.toBeNull();
-    expect(openBlockers(board, board.tasks[1]!)).toEqual([]);
+    expect(openBlockerIds(openTaskOrder(board), board.tasks[1]!)).toEqual([]);
 
     // Idempotent archive does not add extra activity
     const actCount = board.tasks[0]!.activity.length;
@@ -346,7 +347,7 @@ describe("shared/reducer", () => {
     // Restore
     board = run(board, { type: "task.restore", taskIds: ["T-1"] }).board;
     expect(board.tasks[0]!.archivedAt).toBeNull();
-    expect(openBlockers(board, board.tasks[1]!).map((t) => t.id)).toEqual(["T-1"]);
+    expect(openBlockerIds(openTaskOrder(board), board.tasks[1]!)).toEqual(["T-1"]);
 
     // Delete cleans blockedBy on other tasks
     board = run(board, { type: "task.delete", taskIds: ["T-1"] }).board;
@@ -486,7 +487,9 @@ describe("values changed in the app", () => {
     const project = { id: projectId!, name: "Made up" };
     ({ board } = run(board, { type: "task.create", fields: { title: "A", project } }));
     expect(board.tasks[0]!.project!.name).toBe("Old");
-    ({ board } = run(board, { type: "project.update", projectId: project.id, name: "New" }));
+    const renamed = run(board, { type: "project.update", projectId: project.id, name: "New" });
+    board = renamed.board;
+    expect(renamed.taskIds).toEqual(["T-1"]);
     expect(board.tasks[0]!.project).toEqual({ id: project.id, name: "New" });
     expect(() => run(board, { type: "project.create", name: "new" })).toThrow(/already/);
     const elsewhere = { title: "B", project: { id: "gone", name: "Gone" } };
@@ -495,6 +498,14 @@ describe("values changed in the app", () => {
     expect(deleted.taskIds).toEqual(["T-1"]);
     expect(deleted.board).toMatchObject({ projects: [], tasks: [{ project: null }] });
   });
+
+  it("stores normalized absolute project paths and rejects aliases of an existing folder", () => {
+    const op = boardOpSchema.parse({ type: "project.create", name: "One", path: "/work/a/../b/" });
+    const { board } = run(createDefaultBoard(), op);
+    expect(board.projects[0]?.path).toBe("/work/b");
+    expect(() => run(board, { type: "project.create", name: "Two", path: "/work/./b" }))
+      .toThrow(/already uses the folder/);
+  });
 });
 
 describe("priorities", () => {
@@ -502,12 +513,14 @@ describe("priorities", () => {
     run(createDefaultBoard(), { type: "task.create", fields: { title: "A", priority } }).board;
 
   it("gives a renamed priority a new ID and takes its tasks along", () => {
-    let { board } = run(withTask("urgent"), {
+    const renamed = run(withTask("urgent"), {
       type: "priority.update",
       priorityId: "urgent",
       name: "Drop everything",
       tone: "purple",
     });
+    let { board } = renamed;
+    expect(renamed.taskIds).toEqual(["T-1"]);
     expect(board.priorities[0]).toEqual({
       id: "drop-everything",
       formerIds: ["urgent"],

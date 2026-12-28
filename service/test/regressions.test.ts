@@ -117,7 +117,10 @@ it("applies a repeated mutation once, after a restart and after many others", as
   store = createBoardStore({ file });
   await store.load();
   expect(store.snapshot().id).toBe(boardId);
-  await store.apply(create("Once"), user, first);
+  expect(await store.apply(create("Once"), user, first)).toMatchObject({
+    revision: 1,
+    taskIds: ["T-1"],
+  });
   expect(store.snapshot().tasks).toHaveLength(1);
 
   const move = { type: "task.move", taskId: "T-1", placement: "top" } as const;
@@ -125,7 +128,10 @@ it("applies a repeated mutation once, after a restart and after many others", as
     store.apply(move, user, origin(`e${id}`, store.session().loadedRevision));
   for (let id = 1; id < 200; id += 1) await edit(id);
   expect(store.snapshot().forgotten).toBe(0);
-  await store.apply(create("Once"), user, first);
+  expect(await store.apply(create("Once"), user, first)).toMatchObject({
+    revision: 1,
+    taskIds: ["T-1"],
+  });
   await edit(200); // "m" is the oldest of 201, so it is forgotten now.
   expect(store.snapshot().applied).toHaveLength(200);
   await expect(store.apply(create("Once"), user, first)).rejects.toThrow(/Too much has changed/);
@@ -269,7 +275,8 @@ it("records who completed tasks by changing a column", () => {
   expect(result.board.tasks[0]).toMatchObject({ completedAt: later, updatedAt: later });
   expect(result.board.tasks[0]!.activity.at(-1)).toMatchObject({ actor: agent, at: later });
   const again = run(result.board, { ...done, name: "Finished" }, agent);
-  expect(again.taskIds).toEqual([]);
+  expect(again.taskIds).toEqual(["T-1"]);
+  expect(again.board.tasks[0]!.activity).toEqual(result.board.tasks[0]!.activity);
 });
 
 it("changes a column's ID with its name and keeps the old ID leading to it", () => {

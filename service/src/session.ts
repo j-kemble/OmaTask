@@ -33,5 +33,5 @@ export function namesOtherTask(
   targets: Origin["targets"],
   items: readonly Pick<Task | Note, "id" | "createdAt">[],
 ): boolean {
-  return items.some(({ id, createdAt }) => targets[id] !== undefined && targets[id] !== createdAt);
+  return items.some(({ id, createdAt }) => Object.hasOwn(targets, id) && targets[id] !== createdAt);
 }

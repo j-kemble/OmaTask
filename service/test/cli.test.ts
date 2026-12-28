@@ -1,5 +1,5 @@
 // Runs the built command against the built service.
-import { type ChildProcess, execFile, execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -31,7 +31,6 @@ function run(args: string[], options: { cwd?: string; env?: object; input?: stri
 const json = async (...args: string[]) => JSON.parse((await run([...args, "--json"])).out);
 
 beforeAll(async () => {
-  execFileSync(process.execPath, [path.join(root, "node_modules/rolldown/bin/cli.mjs"), "-c"], { cwd: root });
   dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "omatask-cli-")));
   env = {
     PATH: "/usr/bin",
@@ -88,6 +87,41 @@ it("creates several from JSON, and nothing when one is wrong", async () => {
   expect(bad).toMatchObject({ code: 1, out: "" });
   expect(bad.err).toContain('Column "nope" does not exist');
   expect((await json("list")).total).toBe(before + 2);
+});
+
+it("reads positional titles from stdin and rejects conflicting arguments", async () => {
+  const created = await run(["create", "-", "--json"], { input: "Title from stdin\n" });
+  expect(created.code).toBe(0);
+  expect((await json("list", "--query", "Title from stdin")).tasks[0].title).toBe("Title from stdin");
+  for (const args of [
+    ["archive", "T-1", "archive", "--action", "delete"],
+    ["update", "T-1", "--ID", "T-2", "--title", "Different target"],
+    ["update", "T-1", "--due-date", "2027-02-01", "--dueDate", "2027-03-01"],
+    ["create", "No description", "--description", "--json"],
+  ]) expect((await run(args)).code, args.join(" ")).toBe(1);
+});
+
+it("reports only requested deletions when surviving tasks lose a blocker", async () => {
+  const { taskIds: [blocker] } = await json("create", "Blocker to delete");
+  const { taskIds: [dependent] } = await json("create", "Surviving dependent", "--blocked-by", blocker);
+  const deleted = await run(["archive", blocker, "delete"]);
+  expect(deleted).toEqual({ code: 0, out: `Deleted: ${blocker}.\n`, err: "" });
+  expect((await json("get", dependent)).tasks).toMatchObject([{ id: dependent, blockedBy: [] }]);
+});
+
+it("reports changed and already-matching tasks when archiving and restoring", async () => {
+  const { taskIds: [first, second] } = await json("create", JSON.stringify({
+    tasks: [{ title: "Archive first" }, { title: "Archive second" }],
+  }));
+  const action = async (verb: string, ids: string[], out: string) => {
+    expect(await run(["archive", ...ids, verb])).toEqual({ code: 0, out: out + "\n", err: "" });
+  };
+  await action("archive", [first], `Archived: ${first}.`);
+  await action("archive", [first, second], `Archived: ${second}.\nAlready archived: ${first}.`);
+  await action("archive", [first, second], `Already archived: ${first}, ${second}.`);
+  await action("restore", [first], `Restored: ${first}.`);
+  await action("restore", [first, second], `Restored: ${second}.\nAlready active: ${first}.`);
+  await action("restore", [first, second], `Already active: ${first}, ${second}.`);
 });
 
 it("reads a board whose text has Unicode line separators in it", async () => {
