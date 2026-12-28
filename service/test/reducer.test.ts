@@ -11,6 +11,7 @@ import {
 } from "../src/model";
 import { type BoardOp, boardOpSchema } from "../src/ops";
 import { applyOp, BoardError, type OpContext } from "../src/reducer";
+import { summarize } from "../src/summary";
 
 const USER: Actor = { kind: "user", name: "You" };
 const AGENT: Actor = { kind: "agent", agentId: "ag-1", provider: "codex", name: "Builder" };
@@ -181,6 +182,7 @@ describe("shared/reducer", () => {
         updatedAt: "2026-01-01T00:00:00Z",
         completedAt: null,
         completedFrom: null,
+        pausedAt: null,
         archivedAt: null,
       })),
     };
@@ -575,5 +577,103 @@ describe("priorities", () => {
     }
     ({ board } = run(board, { type: "task.create", fields: { title: "A" } }));
     expect(board.tasks[0]!.priority).toBe("none");
+  });
+});
+
+describe("paused tasks", () => {
+  it("pauses and resumes idempotently, logs activity, and keeps paused blockers active", () => {
+    const tPause = "2026-04-01T10:00:00.000Z";
+    const tResume = "2026-04-02T10:00:00.000Z";
+    let board = createDefaultBoard();
+    board = run(board, { type: "task.create", fields: { title: "Blocker" }, columnId: "todo" }).board;
+    board = run(board, {
+      type: "task.create",
+      fields: { title: "Dependent", blockedBy: ["T-1"] },
+      columnId: "todo",
+    }).board;
+
+    const paused = run(board, { type: "task.pause", taskIds: ["T-1", "T-1"] }, makeCtx({ now: tPause }));
+    board = paused.board;
+    expect(paused.taskIds).toEqual(["T-1"]);
+    expect(board.tasks[0]!.pausedAt).toBe(tPause);
+    expect(board.tasks[0]!.activity.at(-1)?.text).toBe("paused");
+    // Paused blockers still block dependents.
+    expect(openBlockerIds(openTaskOrder(board), board.tasks[1]!)).toEqual(["T-1"]);
+
+    // Idempotent pause leaves activity and taskIds empty.
+    const actCount = board.tasks[0]!.activity.length;
+    const pausedAgain = run(board, { type: "task.pause", taskIds: ["T-1"] });
+    expect(pausedAgain.taskIds).toEqual([]);
+    expect(pausedAgain.board.tasks[0]!.activity.length).toBe(actCount);
+
+    const resumed = run(board, { type: "task.resume", taskIds: ["T-1"] }, makeCtx({ now: tResume }));
+    board = resumed.board;
+    expect(resumed.taskIds).toEqual(["T-1"]);
+    expect(board.tasks[0]!.pausedAt).toBeNull();
+    expect(board.tasks[0]!.activity.at(-1)?.text).toBe("resumed");
+
+    const resumedAgain = run(board, { type: "task.resume", taskIds: ["T-1"] });
+    expect(resumedAgain.taskIds).toEqual([]);
+  });
+
+  it("refuses pausing archived, completed, or missing tasks", () => {
+    let board = createDefaultBoard();
+    board = run(board, { type: "task.create", fields: { title: "Archived" }, columnId: "todo" }).board;
+    board = run(board, { type: "task.create", fields: { title: "Done" }, columnId: "done" }).board;
+    board = run(board, { type: "task.archive", taskIds: ["T-1"] }).board;
+
+    expect(() => run(board, { type: "task.pause", taskIds: ["T-1"] })).toThrow(/archived/);
+    expect(() => run(board, { type: "task.pause", taskIds: ["T-2"] })).toThrow(/completed/);
+    expect(() => run(board, { type: "task.pause", taskIds: ["T-99"] })).toThrow(/does not exist/);
+    expect(() => run(board, { type: "task.resume", taskIds: ["T-99"] })).toThrow(/does not exist/);
+  });
+
+  it("clears pausedAt when moving to done, marking a column done, or archiving", () => {
+    let board = createDefaultBoard();
+    board = run(board, { type: "task.create", fields: { title: "Move done" }, columnId: "todo" }).board;
+    board = run(board, { type: "task.create", fields: { title: "Col done" }, columnId: "review" }).board;
+    board = run(board, { type: "task.create", fields: { title: "Archive me" }, columnId: "todo" }).board;
+    board = run(board, { type: "task.pause", taskIds: ["T-1", "T-2", "T-3"] }).board;
+
+    board = run(board, { type: "task.move", taskId: "T-1", columnId: "done" }).board;
+    expect(board.tasks.find((t) => t.id === "T-1")!.pausedAt).toBeNull();
+    expect(board.tasks.find((t) => t.id === "T-1")!.completedAt).not.toBeNull();
+
+    const colDone = run(board, { type: "column.update", columnId: "review", done: true });
+    board = colDone.board;
+    expect(colDone.taskIds).toContain("T-2");
+    expect(board.tasks.find((t) => t.id === "T-2")!.pausedAt).toBeNull();
+    expect(board.tasks.find((t) => t.id === "T-2")!.completedAt).not.toBeNull();
+
+    board = run(board, { type: "task.archive", taskIds: ["T-3"] }).board;
+    expect(board.tasks.find((t) => t.id === "T-3")!.pausedAt).toBeNull();
+    expect(board.tasks.find((t) => t.id === "T-3")!.archivedAt).not.toBeNull();
+  });
+
+  it("excludes paused tasks from summary counts", () => {
+    let board = createDefaultBoard();
+    board = run(board, {
+      type: "task.create",
+      fields: { title: "Active overdue", dueDate: "2026-04-01" },
+      columnId: "todo",
+    }).board;
+    board = run(board, {
+      type: "task.create",
+      fields: { title: "Paused overdue", dueDate: "2026-04-01" },
+      columnId: "todo",
+    }).board;
+    board = run(board, {
+      type: "task.create",
+      fields: { title: "Paused today", dueDate: "2026-04-10" },
+      columnId: "in-progress",
+    }).board;
+    board = run(board, { type: "task.pause", taskIds: ["T-2", "T-3"] }).board;
+
+    const summary = summarize(board, "2026-04-10");
+    expect(summary.open).toBe(1);
+    expect(summary.overdue).toBe(1);
+    expect(summary.dueToday).toBe(0);
+    expect(summary.columns.find((c) => c.id === "todo")?.count).toBe(1);
+    expect(summary.columns.find((c) => c.id === "in-progress")?.count).toBe(0);
   });
 });

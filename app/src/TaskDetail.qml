@@ -18,6 +18,7 @@ Rectangle {
         return backend.priorityById(task.priority || "")
     }
     readonly property bool isDone: Boolean(task.completedAt)
+    readonly property bool isPaused: Boolean(task && task.pausedAt)
     readonly property bool isArchived: Boolean(task.archivedAt)
     readonly property var blocksList: {
         const _rev = backend.revision
@@ -164,6 +165,15 @@ Rectangle {
             }
 
             Item { Layout.fillWidth: true }
+
+            PauseButton {
+                objectName: "detailPauseButton"
+                compact: false
+                paused: detailRoot.isPaused
+                visible: !detailRoot.isArchived && !detailRoot.isDone
+                enabled: backend.connected
+                onPauseToggled: backend.toggleTaskPaused(detailRoot.task.id)
+            }
 
             Button {
                 visible: !detailRoot.isArchived

@@ -83,6 +83,8 @@ export const boardOpSchema = z.discriminatedUnion("type", [
     columnId: z.string().optional(),
     placement: placementSchema.optional(),
   }),
+  z.object({ type: z.literal("task.pause"), taskIds: z.array(z.string()).min(1) }),
+  z.object({ type: z.literal("task.resume"), taskIds: z.array(z.string()).min(1) }),
   z.object({ type: z.literal("task.archive"), taskIds: z.array(z.string()).min(1) }),
   z.object({ type: z.literal("task.restore"), taskIds: z.array(z.string()).min(1) }),
   z.object({ type: z.literal("task.delete"), taskIds: z.array(z.string()).min(1) }),

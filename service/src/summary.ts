@@ -20,7 +20,7 @@ export function summarize(board: Board, today: string): Summary {
   let overdue = 0;
   let dueToday = 0;
   for (const task of board.tasks) {
-    if (task.archivedAt) continue;
+    if (task.archivedAt || task.pausedAt) continue;
     columnCounts.set(task.columnId, (columnCounts.get(task.columnId) ?? 0) + 1);
     if (task.completedAt) continue;
     open += 1;

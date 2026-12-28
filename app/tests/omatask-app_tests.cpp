@@ -203,6 +203,7 @@ QJsonObject sampleBoard(int rev = 1) {
                  {"updatedAt", "2026-12-27T12:00:00Z"},
                  {"completedAt", QJsonValue::Null},
                  {"completedFrom", QJsonValue::Null},
+                 {"pausedAt", QJsonValue::Null},
                  {"archivedAt", QJsonValue::Null},
              },
          }},
@@ -425,6 +426,13 @@ private:
                                         {"at", "2026-12-27T12:06:00Z"}});
             edit("tasks", taskId, {{"comments", comments}});
             taskIds.append(taskId);
+        } else if (type == "task.pause" || type == "task.resume") {
+            const bool pause = type == "task.pause";
+            taskIds = op.value("taskIds").toArray();
+            for (const QJsonValue &idVar : taskIds) {
+                edit("tasks", idVar.toString(),
+                     {{"pausedAt", pause ? QJsonValue("2026-12-28T12:00:00Z") : QJsonValue::Null}});
+            }
         } else if (type == "task.delete") {
             taskIds = op.value("taskIds").toArray();
             QJsonArray kept;
@@ -2425,6 +2433,42 @@ private slots:
         // Opposite axis-swapped horizontal wheel scrolls back left to "in-progress".
         sendWheel(QPoint(120, 0), mods);
         QTRY_COMPARE(w.window->property("focusedColumnId").toString(), QString("in-progress"));
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void taskPauseButtonDimsCardAndExcludesFromOpenCount() {
+        Connected app;
+        QVERIFY(app.start());
+        Window w(app);
+        QVERIFY(w.isShown());
+
+        QQuickItem *card = item(w.window->contentItem(), "taskCard_T-1");
+        QQuickItem *pauseBtn = item(w.window->contentItem(), "pauseTask_T-1");
+        QVERIFY(card && pauseBtn);
+        QVERIFY(pauseBtn->isVisible());
+        QVERIFY(!card->property("isPaused").toBool());
+        QCOMPARE(card->opacity(), 1.0);
+        QCOMPARE(app.backend.openCount(), 1);
+
+        QVERIFY(QMetaObject::invokeMethod(pauseBtn, "clicked"));
+        QTRY_COMPARE(app.service.receivedOps.size(), 1);
+        QCOMPARE(app.service.receivedOps.last().value("type").toString(), QString("task.pause"));
+        QTRY_COMPARE(app.backend.openCount(), 0);
+        QTRY_VERIFY(card->property("isPaused").toBool());
+        QTRY_VERIFY(card->opacity() < 0.6);
+
+        w.window->setProperty("openTaskId", "T-1");
+        QQuickItem *detailPause = nullptr;
+        QTRY_VERIFY((detailPause = item(w.window->contentItem(), "detailPauseButton")) != nullptr);
+        QVERIFY(detailPause->property("paused").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(detailPause, "clicked"));
+        QTRY_COMPARE(app.service.receivedOps.size(), 2);
+        QCOMPARE(app.service.receivedOps.last().value("type").toString(), QString("task.resume"));
+        QTRY_COMPARE(app.backend.openCount(), 1);
+        QTRY_VERIFY(!card->property("isPaused").toBool());
+        QTRY_COMPARE(card->opacity(), 1.0);
 
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }

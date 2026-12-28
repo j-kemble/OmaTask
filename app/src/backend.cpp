@@ -217,12 +217,13 @@ void Backend::recomputeDerived() {
         const QVariantMap task = tv.toMap();
         const bool isArchived = !task.value("archivedAt").isNull() && !task.value("archivedAt").toString().isEmpty();
         const bool isDone = !task.value("completedAt").isNull() && !task.value("completedAt").toString().isEmpty();
+        const bool isPaused = !task.value("pausedAt").isNull() && !task.value("pausedAt").toString().isEmpty();
         m_tasksById.insert(task.value("id").toString(), task);
         if (isArchived) {
             m_archivedTasks << tv;
         } else {
             m_activeTasksByColumn[task.value("columnId").toString()] << tv;
-            if (!isDone)
+            if (!isDone && !isPaused)
                 ++open;
         }
 
@@ -1099,6 +1100,20 @@ void Backend::toggleTaskDone(const QString &taskId) {
     }
     if (!targetColumnId.isEmpty())
         moveTask(taskId, targetColumnId, "top");
+}
+
+void Backend::toggleTaskPaused(const QString &taskId) {
+    const QVariantMap task = taskById(taskId);
+    if (task.isEmpty())
+        return;
+    const bool isArchived = !task.value("archivedAt").isNull() && !task.value("archivedAt").toString().isEmpty();
+    const bool isDone = !task.value("completedAt").isNull() && !task.value("completedAt").toString().isEmpty();
+    if (isArchived || isDone)
+        return;
+    const bool isPaused = !task.value("pausedAt").isNull() && !task.value("pausedAt").toString().isEmpty();
+    applyOp(QJsonObject{{"type", isPaused ? "task.resume" : "task.pause"},
+                        {"taskIds", QJsonArray{taskId}}},
+            {taskId});
 }
 
 void Backend::archiveTasks(const QStringList &taskIds) {

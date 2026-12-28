@@ -139,6 +139,7 @@ public:
                                         const QStringList &removeBlockers);
     Q_INVOKABLE void moveTask(const QString &taskId, const QString &columnId, const QVariant &placement);
     Q_INVOKABLE void toggleTaskDone(const QString &taskId);
+    Q_INVOKABLE void toggleTaskPaused(const QString &taskId);
     Q_INVOKABLE void archiveTasks(const QStringList &taskIds);
     Q_INVOKABLE void restoreTasks(const QStringList &taskIds);
     Q_INVOKABLE void deleteTasks(const QStringList &taskIds);

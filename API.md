@@ -93,7 +93,7 @@ tasks whose blocker links were removed, and excludes tasks already in the reques
   the subset of those IDs an agent changed last (for a highlight). Compare `board.revision` to
   ignore stale data.
 - `summary`: `{revision, open, overdue, dueToday, columns: [{id, name, tone, done, count}]}`. Counts
-  leave out archived tasks. `open` counts tasks that are not completed. Sent when a value other than
+  leave out archived and paused tasks. `open` counts tasks that are neither completed nor paused. Sent when a value other than
   `revision` changes and when the service detects a new local date, including when the counts match
   the previous day's. The bar widget should use only this.
 
@@ -137,14 +137,16 @@ Task     { id: "T-12", title, description, columnId, priority: Priority.id|"none
            project: {id, name}|null, assignee: Actor|null, dueDate: "YYYY-MM-DD"|null,
            blockedBy: Task.id[], checklist: {id, text, done}[], comments: {id, author, body, at}[],
            activity: {at, actor, text}[], createdBy: Actor, createdAt, updatedAt,
-           completedAt|null, completedFrom|null, archivedAt|null }
+           completedAt|null, completedFrom|null, pausedAt|null, archivedAt|null }
 Note     { id: "N-3", title, body, createdBy, createdAt, updatedBy, updatedAt }
 Actor    { kind: "user"|"agent", name, agentId?, provider? }   // provider: "claude", "codex", ...
 ```
 
 - The order of a column's tasks is their order in `board.tasks`, archived ones left out.
-- A task is archived when `archivedAt` is set, completed when `completedAt` is set. Moving a task into a
-  `done` column completes it; moving it out reopens it.
+- A task is archived when `archivedAt` is set, completed when `completedAt` is set, paused when
+  `pausedAt` is set. Moving a task into a `done` column completes it and clears `pausedAt`; moving it
+  out reopens it. Archiving a task also clears `pausedAt`, and completed or archived tasks cannot be
+  paused. Paused tasks still block dependents.
 - Renaming a column or priority changes its `id` and keeps the old one in `formerIds`. Look up a
   remembered ID in both.
 - A task is blocked while a task in `blockedBy` is neither completed nor archived.
@@ -167,6 +169,7 @@ column. `index` is zero-based. `?` marks optional fields.
 | `task.create` | `fields: {title, description?, priority?, labels?, project?, assignee?, dueDate?, blockedBy?}, checklist?: string[], columnId?, placement?` |
 | `task.update` | `taskId, fields?: {any of the above}, addLabels?, removeLabels?, addBlockers?, removeBlockers?, expect?: {title?, description?}` |
 | `task.move` | `taskId, columnId?, placement?` |
+| `task.pause`, `task.resume` | `taskIds` |
 | `task.archive`, `task.restore`, `task.delete` | `taskIds` |
 | `comment.add` / `comment.delete` | `taskId, body` / `taskId, commentId` |
 | `checklist.add` | `taskId, text` |
@@ -212,7 +215,7 @@ On a terminal, control characters in text from the board are not passed on. Outp
 unchanged.
 
 ```
-omatask list | get | create | update | move | comment | checklist | archive
+omatask list | get | create | update | move | comment | checklist | pause | archive
 omatask columns | priorities | projects        list, create, update, move (not projects), delete
 omatask notes-read | notes-write
 omatask board                                  the whole board as JSON
@@ -264,3 +267,4 @@ quick status popup, and launches `omatask-app toggle` / `omatask-app new`.
 - Renamed project from Task View to OmaTask: CLI `omatask`, app `omatask-app`, service `omatask.service`, bar widget `omatask.bar`, skill `omatask`, data/socket paths under `omatask`, and `OMATASK_*` environment variables (Antigravity).
 - Clarified request framing, subscription ordering, summary refreshes, mutation retry results, and CLI argument handling.
 - Preserved initial events under socket backpressure and clarified lexical project-folder comparison.
+- Added `pausedAt` on tasks, `task.pause` / `task.resume` ops, `omatask pause`, and `omatask list --include-paused`; excluded paused tasks from `summary` counts and default `list` output while keeping paused blockers active (Antigravity).

@@ -14,10 +14,11 @@ The board is live. Never edit `board.json` yourself: the service would overwrite
 ## Commands
 
 ```bash
-omatask list --column todo                 # also --project NAME, --assignee me|unassigned, --query TEXT
+omatask list --column todo                 # also --project NAME, --assignee me|unassigned, --query TEXT, --include-paused true
 omatask get T-12                           # description, checklist item ids, comments, blockers
 omatask update T-12 --assignee me
 omatask move T-12 in-progress
+omatask pause T-12                         # save for later; resume with: omatask pause T-12 resume
 omatask comment T-12 "What changed, and how it was checked."
 omatask checklist T-12 --check ITEM_ID     # also --uncheck, --add "text"
 omatask create "Short title" --column todo --project NAME --description "..."

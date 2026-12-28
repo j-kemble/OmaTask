@@ -18,6 +18,7 @@ const USAGE = `omatask: read and change the OmaTask board
   omatask move T-12 [T-13 ...] in-progress [--position top]
   omatask comment T-12 "what was done"
   omatask checklist T-12 [--check ITEM_ID] [--add "text"]
+  omatask pause T-12 [T-13 ...] [resume]
   omatask archive T-12 [T-13 ...] archive|restore|delete
   omatask columns | priorities | projects    list; or create, update, move, delete
   omatask notes-read [N-1 ...]
@@ -123,6 +124,11 @@ function positional(command: string, words: readonly string[]): Record<string, P
     case "move":
       if (words.length < 2) throw new UsageError("Usage: omatask move T-12 [T-13 ...] <column>");
       return { ids: words.slice(0, -1), column: words.at(-1)! };
+    case "pause":
+      if (words.length >= 2 && (words.at(-1) === "pause" || words.at(-1) === "resume")) {
+        return { ids: words.slice(0, -1), action: words.at(-1)! };
+      }
+      return { ids: [...words] };
     case "archive":
       if (words.length < 2) {
         throw new UsageError("Usage: omatask archive T-12 archive|restore|delete");

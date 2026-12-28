@@ -11,6 +11,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QRegularExpression>
 
 #include "backend.h"
 #include "theme.h"
@@ -323,6 +324,41 @@ private slots:
 
         focusColumnWithKeys("backlog");
         QTRY_VERIFY(qAbs(strip->property("contentX").toReal()) < 1.0);
+    }
+
+    void pausesAndResumesATask() {
+        QString taskColumnId;
+        for (const QJsonValue value : board()["tasks"].toArray()) {
+            const QJsonObject task = value.toObject();
+            if (task["id"].toString() == "T-1") {
+                taskColumnId = task["columnId"].toString();
+                break;
+            }
+        }
+        QVERIFY(!taskColumnId.isEmpty());
+        focusColumnWithKeys(taskColumnId);
+        QTRY_VERIFY(cardInViewport("T-1"));
+
+        auto *pauseBtn = findItem(m_window->contentItem(), "pauseTask_T-1");
+        QVERIFY(pauseBtn);
+        // Word-boundary / line-prefix match avoids matching T-10, T-11, T-12, T-13.
+        const QRegularExpression t1Line(QStringLiteral("^- T-1 "), QRegularExpression::MultilineOption);
+        const QRegularExpression t1PausedLine(QStringLiteral("^- T-1 .*\\[paused\\]"), QRegularExpression::MultilineOption);
+
+        QVERIFY(card("T-1") && card("T-1")->opacity() > 0.9);
+        QVERIFY(cli({"list"}).contains(t1Line));
+
+        QMetaObject::invokeMethod(pauseBtn, "clicked");
+        QTRY_VERIFY(card("T-1") && card("T-1")->opacity() < 0.6);
+        QVERIFY(!cli({"list"}).contains(t1Line));
+        QVERIFY(cli({"list", "--include-paused", "true"}).contains(t1PausedLine));
+        QVERIFY(cli({"get", "T-1"}).contains("Status: paused"));
+
+        pauseBtn = findItem(m_window->contentItem(), "pauseTask_T-1");
+        QVERIFY(pauseBtn);
+        QMetaObject::invokeMethod(pauseBtn, "clicked");
+        QTRY_VERIFY(card("T-1") && card("T-1")->opacity() > 0.9);
+        QVERIFY(cli({"list"}).contains(t1Line));
     }
 
     void cleanupTestCase() {

@@ -20,6 +20,7 @@ Rectangle {
         ? backend.toneColor(priorityObj.tone, theme.light, theme.colors)
         : "transparent"
     readonly property bool isDone: Boolean(task && task.completedAt)
+    readonly property bool isPaused: Boolean(task && task.pausedAt)
     readonly property bool isSelected: Boolean(task && hostWindow && hostWindow.openTaskId === task.id)
     readonly property bool isKeyboardFocused: Boolean(hostWindow && task && task.id
                                                       && hostWindow.focusedTaskId === task.id)
@@ -50,7 +51,7 @@ Rectangle {
                                  : Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.03))))
     border.width: isKeyboardFocused ? 2 : (isHighlighted || isSelected ? 1.5 : 1)
     border.color: (isKeyboardFocused || isHighlighted || isSelected) ? theme.accent : theme.colors.selection
-    opacity: isBeingDragged ? 0.35 : (isDone ? 0.72 : 1.0)
+    opacity: isBeingDragged ? 0.35 : (isPaused ? 0.48 : (isDone ? 0.72 : 1.0))
 
     Behavior on border.color { ColorAnimation { duration: 150 } }
 
@@ -153,6 +154,22 @@ Rectangle {
             Item { Layout.fillWidth: true }
 
             Rectangle {
+                visible: card.isPaused
+                implicitWidth: pausedLbl.implicitWidth + 10
+                implicitHeight: 18
+                radius: Math.min(4, theme.radius)
+                color: theme.colors.selection
+
+                SafeLabel {
+                    id: pausedLbl
+                    anchors.centerIn: parent
+                    text: qsTr("Paused")
+                    font.pixelSize: 10
+                    color: theme.colors.muted
+                }
+            }
+
+            Rectangle {
                 visible: card.isBlocked
                 implicitWidth: blockedLbl.implicitWidth + 10
                 implicitHeight: 18
@@ -167,6 +184,16 @@ Rectangle {
                     font.bold: true
                     color: theme.colors.red
                 }
+            }
+
+            PauseButton {
+                objectName: "pauseTask_" + (card.task ? (card.task.id || "") : "")
+                compact: true
+                paused: card.isPaused
+                visible: !card.isDone && !(card.task && card.task.archivedAt)
+                enabled: backend.connected
+                opacity: cardHover.hovered || card.isPaused || card.menuOpen ? 1.0 : 0.4
+                onPauseToggled: if (card.task && card.task.id) backend.toggleTaskPaused(card.task.id)
             }
 
             ToolButton {
@@ -305,6 +332,13 @@ Rectangle {
                     text: card.isDone ? qsTr("Reopen") : qsTr("Mark done")
                     enabled: Boolean(card.task && backend.connected && backend.canToggleDone(card.task.id))
                     onTriggered: if (card.task) backend.toggleTaskDone(card.task.id)
+                }
+                MenuItem {
+                    visible: !card.isDone
+                    height: visible ? implicitHeight : 0
+                    text: card.isPaused ? qsTr("Resume") : qsTr("Save for later")
+                    enabled: backend.connected
+                    onTriggered: if (card.task && card.task.id) backend.toggleTaskPaused(card.task.id)
                 }
                 MenuSeparator {}
                 MenuItem {

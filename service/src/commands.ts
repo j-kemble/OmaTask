@@ -283,6 +283,7 @@ function formatTaskSummary(task: Task, openOrder: ReadonlyMap<string, number>): 
   if (blockers.length > 0) {
     meta.push(`blocked:${blockers.join(",")}`);
   }
+  if (task.pausedAt && !task.archivedAt) meta.push("[paused]");
   if (task.archivedAt) meta.push("[archived]");
   const tail = meta.length > 0 ? `  ${meta.join(" · ")}` : "";
   return `- ${task.id} ${task.title}${tail}`;
@@ -303,7 +304,13 @@ function formatTaskDetail(
   board: Board, task: Task, byId: ReadonlyMap<string, Task>, blocks: readonly Task[],
 ): string {
   const column = board.columns.find((c) => c.id === task.columnId);
-  const status = task.archivedAt ? "archived" : task.completedAt ? "completed" : "open";
+  const status = task.archivedAt
+    ? "archived"
+    : task.completedAt
+      ? "completed"
+      : task.pausedAt
+        ? "paused"
+        : "open";
   const lines: string[] = [
     `# ${task.id}: ${task.title}`,
     `Column: ${column ? `${column.name} (${column.id})` : task.columnId}`,
@@ -315,6 +322,7 @@ function formatTaskDetail(
     `Created: ${task.createdAt} by ${formatActor(task.createdBy)} | Updated: ${task.updatedAt}`,
   ];
   if (task.completedAt) lines.push(`Completed: ${task.completedAt}`);
+  if (task.pausedAt) lines.push(`Paused: ${task.pausedAt}`);
   if (task.archivedAt) lines.push(`Archived: ${task.archivedAt}`);
 
   lines.push("", "Description:", task.description.trim() ? task.description : "(none)");
@@ -417,6 +425,10 @@ export function createCommands(store: BoardStore): Command[] {
         .boolean()
         .optional()
         .describe("Include tasks in done columns (default true)."),
+      includePaused: z
+        .boolean()
+        .optional()
+        .describe("Include paused tasks (default false)."),
       includeArchived: z
         .boolean()
         .optional()
@@ -437,9 +449,12 @@ export function createCommands(store: BoardStore): Command[] {
     }),
     async execute(input, caller) {
         const includeDone = input.includeDone ?? true;
+        const includePaused = input.includePaused ?? false;
         const includeArchived = input.includeArchived ?? false;
         const saved = store.snapshot();
-        const tasks = saved.tasks.filter((task) => includeArchived || !task.archivedAt);
+        const tasks = saved.tasks.filter(
+          (task) => (includeArchived || !task.archivedAt) && (includePaused || !task.pausedAt),
+        );
         const board = { ...saved, tasks };
         const limit = input.limit ?? 100;
 
@@ -839,6 +854,37 @@ export function createCommands(store: BoardStore): Command[] {
     },
   });
 
+  const pauseTool = defineCommand({
+    name: "pause",
+    title: "Pause or resume tasks",
+    description:
+      'Pause tasks ("save for later") so they are dimmed and excluded from active open counts and default lists, or resume them.',
+    input: z.object({
+      ids: z.array(z.string().min(1)).min(1).max(LIMITS.batch).describe("Task IDs."),
+      action: z
+        .enum(["pause", "resume"])
+        .default("pause")
+        .describe('"pause" (default) or "resume".'),
+    }),
+    async execute(input, caller) {
+        const actor = caller.actor;
+        const pause = input.action === "pause";
+        const opType = pause ? "task.pause" : "task.resume";
+        const { taskIds } = await store.apply({ type: opType, taskIds: input.ids }, actor, {
+          signal: caller.signal,
+        });
+        const requested = [...new Set(input.ids)];
+        const changed = new Set(taskIds);
+        const unchanged = requested.filter((id) => !changed.has(id));
+        const lines: string[] = [];
+        if (taskIds.length > 0) lines.push(`${pause ? "Paused" : "Resumed"}: ${taskIds.join(", ")}.`);
+        if (unchanged.length > 0) {
+          lines.push(`Already ${pause ? "paused" : "active"}: ${unchanged.join(", ")}.`);
+        }
+        return lines.join("\n");
+    },
+  });
+
   const archiveTool = defineCommand({
     name: "archive",
     title: "Archive, restore, or delete tasks",
@@ -1192,6 +1238,7 @@ export function createCommands(store: BoardStore): Command[] {
     moveTool,
     commentTool,
     checklistTool,
+    pauseTool,
     archiveTool,
     columnsTool,
     prioritiesTool,
