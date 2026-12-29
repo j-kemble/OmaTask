@@ -15,36 +15,56 @@ cmake --install "$app_dir/build" --prefix "$prefix" >/dev/null
 
 # 2. Install the thin Omarchy bar widget plugin.
 if [[ -d "$repo_dir/widget" ]]; then
-  rm -rf "$plugin_dir"
   mkdir -p "$plugin_dir/i18n"
-  cp "$repo_dir/widget/manifest.json" "$plugin_dir/"
-  cp "$repo_dir/widget/BarWidget.qml" "$plugin_dir/"
-  cp "$repo_dir/widget/SummaryModel.js" "$plugin_dir/"
-  cp "$repo_dir/widget/i18n/"*.json "$plugin_dir/i18n/"
+  # Omarchy watches these files. Leave identical files alone on an update.
+  widget_source="$repo_dir/widget"
+  for file in "$widget_source/"{manifest.json,BarWidget.qml,SummaryModel.js,i18n/*.json}; do
+    target="$plugin_dir/${file#"$widget_source/"}"
+    cmp -s "$file" "$target" || cp "$file" "$target"
+  done
 
   if command -v omarchy >/dev/null 2>&1; then
     omarchy plugin validate "$plugin_dir"
     if [[ -z "${OMATASK_SKIP_BAR_PUT:-}" ]]; then
-      # The shell takes a moment to notice a new plugin. An update leaves the widget where it is.
+      # Check the layout itself. The same ID can also appear in plugin settings.
       shell_config="$config_home/omarchy/shell.json"
-      placed() { grep -q '"omatask.bar"' "$shell_config" 2>/dev/null; }
-      for _ in $(seq 20); do
-        placed && break
-        omarchy bar put omatask.bar --section right >/dev/null 2>&1 || true
-        placed || sleep 0.5
-      done
-      placed || echo "The widget is not on the bar yet. Run: omarchy bar put omatask.bar --section right" >&2
+      placed() {
+        command -v jq >/dev/null 2>&1 || return 1
+        jq -e 'any(.bar.layout[]? | arrays | .[];
+          (if type == "object" then .id else . end) == "omatask.bar")' "$shell_config" >/dev/null 2>&1
+      }
+      if ! placed; then
+        # The shell can take a moment to discover a newly copied plugin. An absent
+        # shell can return success, so verify the saved layout when jq is available.
+        put_succeeded=false
+        for ((attempt = 0; attempt < 20; attempt++)); do
+          if omarchy bar put omatask.bar --section right >/dev/null 2>&1; then
+            put_succeeded=true
+            break
+          fi
+          sleep 0.5
+        done
+        if command -v jq >/dev/null 2>&1; then
+          if placed; then put_succeeded=true; else put_succeeded=false; fi
+        fi
+        "$put_succeeded" || echo "The widget is not on the bar yet. Run: omarchy bar put omatask.bar --section right" >&2
+      fi
     fi
   fi
 fi
 
 # 3. Install the Super+Shift+K binding in Hyprland's bindings.lua (idempotent).
 if [[ -z "${OMATASK_SKIP_BINDING:-}" && -d "$config_home/hypr" ]]; then
-  exec_bin="$prefix/bin/omatask-app"
   if [[ "$prefix" == "$HOME/.local" ]]; then
     bind_cmd="omatask-app toggle"
   else
-    bind_cmd="$exec_bin toggle"
+    exec_bin="$prefix/bin/omatask-app"
+    # Quote the executable for the command shell, then the command for Lua.
+    bind_cmd="'${exec_bin//\'/\'\\\'\'}' toggle"
+    bind_cmd="${bind_cmd//\\/\\\\}"
+    bind_cmd="${bind_cmd//\"/\\\"}"
+    bind_cmd="${bind_cmd//$'\n'/\\n}"
+    bind_cmd="${bind_cmd//$'\r'/\\r}"
   fi
   block="$omatask_begin_marker
 o.rebind(\"SUPER + SHIFT + K\", \"OmaTask\", \"$bind_cmd\")

@@ -56,15 +56,16 @@ function typed(schema: JsonSchema, text: string): unknown {
 /** Options are matched without regard for how their words are joined: `--due-date`, `--dueDate`. */
 const plain = (key: string) => key.replaceAll("-", "").toLowerCase();
 
-export function fitArguments(
+function fitArguments(
   name: string,
   schema: JsonSchema,
   args: Record<string, string | string[]>,
 ): Record<string, unknown> {
   const properties = schema.properties ?? {};
+  const keys = new Map(Object.keys(properties).map((key) => [plain(key), key]));
   const input: Record<string, unknown> = {};
   for (const [given, value] of Object.entries(args)) {
-    const key = Object.keys(properties).find((candidate) => plain(candidate) === plain(given));
+    const key = keys.get(plain(given));
     if (key === undefined) {
       throw new Error(`Unknown option --${given}. See: omatask help ${name}`);
     }
@@ -73,8 +74,10 @@ export function fitArguments(
     if (accepts(property, "array")) {
       const array = property.type === "array" ? property : property.anyOf?.find((o) => o.type === "array");
       const whole = values.length === 1 && values[0]!.startsWith("[") ? parseJson(values[0]!) : null;
-      input[key] = Array.isArray(whole) ? whole : values.map((item) => typed(array?.items ?? {}, item));
-    } else if (values.length > 1) {
+      const items = Array.isArray(whole) ? whole : values.map((item) => typed(array?.items ?? {}, item));
+      const previous = input[key];
+      input[key] = Array.isArray(previous) ? previous.concat(items) : items;
+    } else if (values.length > 1 || Object.hasOwn(input, key)) {
       throw new Error(`--${given} was given more than once`);
     } else {
       input[key] = typed(property, values[0]!);
@@ -83,8 +86,15 @@ export function fitArguments(
   return input;
 }
 
+const inputSchemas = new WeakMap<Command, JsonSchema>();
+
 function inputSchema(command: Command): JsonSchema {
-  return z.toJSONSchema(command.input, { io: "input" }) as JsonSchema;
+  let schema = inputSchemas.get(command);
+  if (!schema) {
+    schema = z.toJSONSchema(command.input, { io: "input" }) as JsonSchema;
+    inputSchemas.set(command, schema);
+  }
+  return schema;
 }
 
 /** `create` takes a list of tasks. In a shell, the options describe one. */

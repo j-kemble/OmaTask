@@ -41,6 +41,8 @@ Two agents share this working tree. Edit only your own folders, and commit with 
 
 UTF-8 JSON, one object per line (`\n`), in both directions, on the Unix socket. Requests on one
 connection may be answered out of order; match on `id`. Ignore unknown fields and unknown events.
+A request may start with a UTF-8 BOM. Invalid UTF-8 is rejected and the error includes the request
+ID when it can be recovered, or `id: null` otherwise.
 
 ```
 -> {"id":1,"method":"apply","params":{...}}
@@ -58,13 +60,14 @@ connection may be answered out of order; match on `id`. Ignore unknown fields an
 | `unknown_method` | Newer client than service | Treat as a bug |
 | `internal` | Saving failed, for example a full disk | Show it, keep the user's text, allow retry |
 
-A request line may be up to 5 MB; a longer one closes the connection. A `board` line can reach 20 MB.
+A request line may contain up to 5 MiB of UTF-8 before the newline. A longer line closes the
+connection. A board snapshot can reach 20 MiB before the surrounding response or event fields.
 
 Split the stream at `\n` only. JSON may hold U+2028 and U+2029 as they are, and some line readers, such as
 Node's `readline`, split there too.
 
-The service works on up to 8 requests of a connection at a time, and on none while its answers are not
-being read. The others wait, and are dropped if the connection closes before their turn.
+The service works on up to 8 requests of a connection at a time. It stops starting requests while
+the socket's write buffer is full. Waiting requests are dropped if the connection closes.
 
 ### Methods
 
@@ -74,10 +77,13 @@ being read. The others wait, and are dropped if the connection closes before the
 | `board.get` | `{}` | `{board, session}` |
 | `subscribe` | `{topics: ["board" and/or "summary"]}` | `{topics}`, then one event per topic at once, and again after changes |
 | `apply` | `{op, origin?}` | `{revision, taskIds, columnId?, noteId?, projectId?}` after the board is saved |
-| `command` | `{command, input or args, caller: {kind?, name, provider?, agentId?, cwd}}` | `{text, data?, isError?}`. For the CLI. `args` holds shell text, `input` typed JSON. |
+| `command` | `{command, input?, args?, caller: {kind?, name, provider?, agentId?, cwd}}` | `{text, data?, isError?}`. For the CLI. `args` holds strings or arrays of strings. Typed JSON in `input` takes precedence. |
 
 `apply` acts as the user (`{kind:"user", name:"You"}`). Subscribing again replaces the topics;
-`topics: []` unsubscribes. The `board` event of a change can arrive before the answer to its `apply`.
+`topics: []` unsubscribes. The subscription result precedes its initial events. The `board` event
+of a change can arrive before the answer to its `apply`.
+The `apply` result's `taskIds` lists created, changed, and deleted tasks. This includes surviving
+tasks whose blocker links were removed, and excludes tasks already in the requested archive state.
 
 ### Events
 
@@ -88,7 +94,8 @@ being read. The others wait, and are dropped if the connection closes before the
   ignore stale data.
 - `summary`: `{revision, open, overdue, dueToday, columns: [{id, name, tone, done, count}]}`. Counts
   leave out archived tasks. `open` counts tasks that are not completed. Sent when a value other than
-  `revision` changes, and at local midnight. The bar widget should use only this.
+  `revision` changes and when the service detects a new local date, including when the counts match
+  the previous day's. The bar widget should use only this.
 
 `session` is `{id, loadedRevision}` and changes when the service restarts.
 
@@ -97,6 +104,11 @@ being read. The others wait, and are dropped if the connection closes before the
 If the connection drops before an `apply` is answered, reconnect and send it again with the same
 `origin`; a change already on the board is not made twice. For a first attempt, `origin` may be left
 out if the client never retries.
+
+A recognized retry returns the original revision, task IDs, and any allocated IDs. Receipts saved
+by earlier versions only recorded the revision, so those retries return an empty `taskIds` array
+and omit the optional IDs. If the service can no longer tell whether the change was saved, it
+returns `refused`.
 
 ```
 origin = {
@@ -181,14 +193,21 @@ title, description or note, and offer the user both versions when it is refused.
 is `refused` too, so compare the saved text with the one the edit started from: only if they differ is it
 a conflict.
 
-`fields.project` is `{id, name}` of a project in `board.projects`. `fields.assignee` is an Actor: the user,
-or an agent already seen on the board. The service fills in the current
-project name, and refuses a project that is not in the list. Project names and folders are unique.
+`fields.project` is `{id, name}` of a project in `board.projects`. The service fills in the current
+project name and refuses an unknown project. Project names and lexically normalized absolute paths
+are unique. Path comparison collapses dot segments and compares the resulting strings, so different
+paths through symbolic links can refer to the same folder. `fields.assignee` is an Actor or `null`
+to clear the assignee. The app offers the user and
+agents already seen on the board.
 
 ## CLI: `omatask`
 
 Text for people and agents by default; `--json` prints data. `-` as a value reads standard input. Exit code 0, or 1 with the
 reason on stderr. `--as NAME` (or `OMATASK_AS`) signs changes; `--as user` signs as the user.
+Use `--flag=value` for an option value beginning with `--`. A positional argument and an option
+cannot both set the same field.
+Archive and restore report tasks that changed and tasks already in the requested state. Delete
+reports the deleted IDs; surviving tasks that lose a blocker are included in the board event.
 On a terminal, control characters in text from the board are not passed on. Output to a pipe or file is
 unchanged.
 
@@ -243,3 +262,5 @@ quick status popup, and launches `omatask-app toggle` / `omatask-app new`.
 - `bin/test-e2e` drives the real app against the real service. It found, and the app now has fixed: a dropped card always went to the bottom, and a board change by someone else ended a drag (Claude Code, in `app/`).
 - Documented line splitting, waiting requests, drafts and conflicts, and terminal output. The wire format is unchanged. `app/install` and `app/uninstall` share `app/lib/config.sh`, which replaces a config file in one step (keeping its mode and symlink) and leaves `bindings.lua` alone when its markers are not one pair. CI is `.github/workflows/test.yml` (Claude Code).
 - Renamed project from Task View to OmaTask: CLI `omatask`, app `omatask-app`, service `omatask.service`, bar widget `omatask.bar`, skill `omatask`, data/socket paths under `omatask`, and `OMATASK_*` environment variables (Antigravity).
+- Clarified request framing, subscription ordering, summary refreshes, mutation retry results, and CLI argument handling.
+- Preserved initial events under socket backpressure and clarified lexical project-folder comparison.

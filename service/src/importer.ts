@@ -3,10 +3,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { type Board, type BoardProject, boardSchema, createDefaultBoard, LIMITS } from "./model";
-import { FILE_MODE } from "./paths";
+import { FILE_MODE, isProjectPath, normalizeProjectPath } from "./paths";
 import { type FirstBoard, repair } from "./store";
 
-export const importRecordSchema = z.object({
+const importRecordSchema = z.object({
   from: z.string(),
   at: z.string(),
   tasks: z.number(),
@@ -54,9 +54,12 @@ async function withPaseoProjects(board: Board, source: string): Promise<Board> {
   for (const { projectId, rootPath, displayName, customName, archivedAt } of listed) {
     const known = projects.get(projectId);
     const others = [...projects.values()].filter((other) => other.id !== projectId);
-    const temporary = rootPath.startsWith(`${paseoHome}${path.sep}`);
-    const usable = path.isAbsolute(rootPath) && !others.some((other) => other.path === rootPath);
-    const folder = usable && !temporary ? path.normalize(rootPath) : null;
+    const normalized = isProjectPath(rootPath) ? normalizeProjectPath(rootPath) : null;
+    const temporary = normalized !== null &&
+      (normalized === paseoHome || normalized.startsWith(`${paseoHome}${path.sep}`));
+    const folder = !temporary && normalized !== null && !others.some(
+      (other) => isProjectPath(other.path) && normalizeProjectPath(other.path) === normalized,
+    ) ? normalized : null;
     const name = (customName?.trim() || displayName.trim()).slice(0, LIMITS.projectName);
     if (known) {
       projects.set(projectId, { ...known, path: folder });
@@ -90,27 +93,38 @@ export async function importBoard(
     throw error;
   }
 
-  const record = (tasks: number, notes: number, error: string | null) => async () => {
-    const entry: ImportRecord = { from: source, at: now(), tasks, notes, error };
+  const record = (reason: string | null) => async (board: Board, error?: string) => {
+    const entry: ImportRecord = {
+      from: source,
+      at: now(),
+      tasks: board.tasks.length,
+      notes: board.notes.length,
+      error: error ?? reason,
+    };
     await fs.writeFile(recordFile(dataDir), `${JSON.stringify(entry, null, 2)}\n`, {
       mode: FILE_MODE,
     });
   };
 
   try {
-    const repaired = repair(boardSchema.parse(JSON.parse(raw)));
+    const parsed: unknown = JSON.parse(raw);
+    // The mutation receipts describe changes sent to the source board.
+    const sourceBoard = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? { ...parsed, applied: [], forgotten: 0 }
+      : parsed;
+    const repaired = repair(boardSchema.parse(sourceBoard));
     if ("reason" in repaired) throw new Error(repaired.reason);
-    const board = await withPaseoProjects(repaired.board, source);
+    const projects = repaired.board.projects.map((project) =>
+      isProjectPath(project.path) ? project : { ...project, path: null },
+    );
+    const board = await withPaseoProjects({ ...repaired.board, projects }, source);
     const count = `${board.tasks.length} tasks and ${board.notes.length} notes`;
     return {
       board: {
         ...board,
-        // Its receipts are about changes sent to the plugin.
-        applied: [],
-        forgotten: 0,
         notice: `Imported ${count} from the Task View plugin in Paseo. The two boards are separate from now on.`,
       },
-      saved: record(board.tasks.length, board.notes.length, null),
+      saved: record(null),
     };
   } catch (error) {
     const reason = error instanceof z.ZodError ? z.prettifyError(error) : String(error);
@@ -119,7 +133,7 @@ export async function importBoard(
         ...createDefaultBoard(),
         notice: `The Paseo board at ${source} could not be imported, so this is a new one. Details are in ${recordFile(dataDir)}`,
       },
-      saved: record(0, 0, reason),
+      saved: record(reason),
     };
   }
 }

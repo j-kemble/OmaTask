@@ -1109,6 +1109,90 @@ private slots:
         QCoreApplication::removeTranslator(&translator);
     }
 
+    void taskCardOpensItsMenuOnDemand() {
+        Connected app;
+        QVERIFY(app.start());
+        Window w(app);
+        QVERIFY(w.isShown());
+        auto *card = item(w.window->contentItem(), "taskCard_T-1");
+        QVERIFY(card);
+        QVERIFY(!card->property("menuOpen").toBool());
+        QVERIFY(QMetaObject::invokeMethod(card, "openMenu"));
+        QTRY_VERIFY(card->property("menuOpen").toBool());
+        auto *loader = card->findChild<QObject *>("taskCardMenuLoader");
+        QVERIFY(loader);
+        auto *menu = loader->property("item").value<QObject *>();
+        QVERIFY(menu);
+        auto *move = menu->findChild<QQuickItem *>("moveTaskToTop");
+        QVERIFY(move);
+        move->forceActiveFocus();
+        QTest::keyClick(w.window, Qt::Key_Space);
+        QTRY_COMPARE(app.service.receivedOps.size(), 1);
+        const auto op = app.service.receivedOps.last();
+        QCOMPARE(op.value("type").toString(), QString("task.move"));
+        QCOMPARE(op.value("taskId").toString(), QString("T-1"));
+        QCOMPARE(op.value("placement").toString(), QString("top"));
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void columnsChangedOnlyWhenAColumnDoes() {
+        Backend backend;
+        QSignalSpy columns(&backend, &Backend::columnsChanged);
+        QSignalSpy board(&backend, &Backend::boardChanged);
+
+        QJsonObject data = sampleBoard(1);
+        backend.loadBoardObject(data);
+        QCOMPARE(columns.count(), 1);
+        QCOMPARE(board.count(), 1);
+
+        QJsonArray tasks = data.value("tasks").toArray();
+        QJsonObject task = tasks.at(0).toObject();
+        task.insert("title", "Changed title");
+        tasks[0] = task;
+        data.insert("tasks", tasks);
+        backend.loadBoardObject(data);
+        QCOMPARE(board.count(), 2);
+        QCOMPARE(columns.count(), 1);
+
+        QJsonArray cols = data.value("columns").toArray();
+        QJsonObject col = cols.at(0).toObject();
+        col.insert("name", "Renamed column");
+        cols[0] = col;
+        data.insert("columns", cols);
+        backend.loadBoardObject(data);
+        QCOMPARE(board.count(), 3);
+        QCOMPARE(columns.count(), 2);
+    }
+
+    // The blocker candidates are built while the menu is open. They must be there as soon as it
+    // is popped up, before any transition ends.
+    void blockerMenuListsCandidatesWhenItOpens() {
+        Connected app;
+        app.service.copy("tasks", "T-1", "T-2", {{"title", "Other"}, {"columnId", "in-progress"}});
+        QVERIFY(app.start());
+        Window w(app);
+        QVERIFY(w.isShown());
+
+        w.window->setProperty("openTaskId", "T-1");
+        QObject *menu = nullptr;
+        QTRY_VERIFY((menu = w.find("blockerMenu")) != nullptr);
+        QCOMPARE(menu->property("count").toInt(), 0);
+
+        QMetaObject::invokeMethod(menu, "popup");
+        QCOMPARE(menu->property("count").toInt(), 1); // T-2 is the only candidate
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(menu->property("count").toInt(), 1);
+        auto *blocker = qobject_cast<QQuickItem *>(w.find("blockerOption_T-2"));
+        QVERIFY(blocker);
+        blocker->forceActiveFocus();
+        QTest::keyClick(w.window, Qt::Key_Space);
+        QTRY_COMPARE(app.service.receivedOps.size(), 1);
+        const auto op = app.service.receivedOps.last();
+        QCOMPARE(op.value("type").toString(), QString("task.update"));
+        QCOMPARE(op.value("taskId").toString(), QString("T-1"));
+        QCOMPARE(op.value("addBlockers").toArray(), QJsonArray{"T-2"});
+    }
+
     void noteTextSurvivesAFailedSaveAndAnotherNote() {
         Connected app;
         app.service.copy("notes", "N-1", "N-2", {{"title", "Other"}, {"body", "Second"}});

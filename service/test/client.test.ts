@@ -50,7 +50,24 @@ it("reads answers and events with Unicode line separators in them", async () => 
   const event = JSON.stringify({ event: "summary", data: { name: text } });
   await answering(`{"id":1,"result":{}}\n${event}\n`);
   const seen: string[] = [];
-  await watch(socketPath, ["summary"], (line) => seen.push(line));
+  await watch(socketPath, ["summary"], (line) => { seen.push(line); });
+  expect(seen).toEqual([event]);
+});
+
+it("matches replies by ID and ignores unrelated events", async () => {
+  const other = '{"id":2,"error":{"message":"Wrong request"}}\n';
+  const future = '{"event":"future","data":{}}\n';
+  const result = '{"id":1,"result":{"topics":["summary"]}}\n';
+  const event = '{"event":"summary","data":{}}';
+  await answering(other + future + result);
+  expect(await request(socketPath, "subscribe", {})).toEqual({ topics: ["summary"] });
+  await new Promise((resolve) => server!.close(resolve));
+  await answering(other + result + future + event + "\n");
+  const seen: string[] = [];
+  await watch(socketPath, ["summary"], async (line) => {
+    await new Promise((resolve) => setImmediate(resolve));
+    seen.push(line);
+  });
   expect(seen).toEqual([event]);
 });
 

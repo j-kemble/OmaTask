@@ -135,7 +135,9 @@ void Backend::loadBoardObject(const QJsonObject &board, const QJsonObject &sessi
         m_sessionId = incomingSession;
     m_notice = board.value("notice").isNull() ? QString() : board.value("notice").toString();
 
-    m_columns = board.value("columns").toArray().toVariantList();
+    const QVariantList columns = board.value("columns").toArray().toVariantList();
+    const bool columnsDiffer = columns != m_columns;
+    m_columns = columns;
     m_tasks = board.value("tasks").toArray().toVariantList();
     m_serverTasks = m_tasks;
     m_priorities = board.value("priorities").toArray().toVariantList();
@@ -144,6 +146,8 @@ void Backend::loadBoardObject(const QJsonObject &board, const QJsonObject &sessi
     m_loaded = true;
 
     recomputeDerived();
+    if (columnsDiffer)
+        emit columnsChanged();
     emit boardChanged();
 
     const QJsonArray byAgent = change.value("byAgent").toArray();
@@ -278,7 +282,7 @@ QString Backend::findPriorityId(const QString &idOrFormer) const {
     return {};
 }
 
-bool Backend::taskMatchesFilters(const QVariantMap &task, const QString &query, const QString &projectId,
+bool Backend::taskMatchesFilters(const QVariantMap &task, const QString &needle, const QString &projectId,
                                  const QString &assigneeKey, const QStringList &priorityIds,
                                  const QStringList &labels) const {
     if (!projectId.isEmpty()) {
@@ -307,7 +311,6 @@ bool Backend::taskMatchesFilters(const QVariantMap &task, const QString &query, 
                 return false;
         }
     }
-    const QString needle = query.trimmed().toLower();
     if (!needle.isEmpty()) {
         QStringList hay;
         hay << task.value("id").toString() << task.value("title").toString()
@@ -330,9 +333,10 @@ QVariantList Backend::tasksForColumn(const QString &columnId, const QString &que
     const auto column = m_activeTasksByColumn.constFind(target);
     if (column == m_activeTasksByColumn.cend())
         return result;
+    const QString needle = query.trimmed().toLower();
     for (const QVariant &tv : column.value()) {
         const QVariantMap task = tv.toMap();
-        if (taskMatchesFilters(task, query, projectId, assigneeKey, priorityIds, labels))
+        if (taskMatchesFilters(task, needle, projectId, assigneeKey, priorityIds, labels))
             result << task;
     }
     return result;
@@ -341,10 +345,11 @@ QVariantList Backend::tasksForColumn(const QString &columnId, const QString &que
 QVariantList Backend::archivedTasks(const QString &query, const QString &projectId,
                                     const QString &assigneeKey, const QStringList &priorityIds,
                                     const QStringList &labels) const {
+    const QString needle = query.trimmed().toLower();
     QVariantList result;
     for (const QVariant &tv : m_archivedTasks) {
         const QVariantMap task = tv.toMap();
-        if (taskMatchesFilters(task, query, projectId, assigneeKey, priorityIds, labels))
+        if (taskMatchesFilters(task, needle, projectId, assigneeKey, priorityIds, labels))
             result << task;
     }
     return result;

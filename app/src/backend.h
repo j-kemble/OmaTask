@@ -21,7 +21,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString socketPath READ socketPath NOTIFY socketPathChanged)
     Q_PROPERTY(int revision READ revision NOTIFY boardChanged)
     Q_PROPERTY(QString notice READ notice NOTIFY boardChanged)
-    Q_PROPERTY(QVariantList columns READ columns NOTIFY boardChanged)
+    Q_PROPERTY(QVariantList columns READ columns NOTIFY columnsChanged)
     Q_PROPERTY(QVariantList priorities READ priorities NOTIFY boardChanged)
     Q_PROPERTY(QVariantList projects READ projects NOTIFY boardChanged)
     Q_PROPERTY(QVariantList notes READ notes NOTIFY boardChanged)
@@ -184,6 +184,8 @@ signals:
     void connectionChanged();
     void socketPathChanged();
     void boardChanged();
+    // Only when the columns themselves differ, so that the column views are not rebuilt by other changes.
+    void columnsChanged();
     void highlightedChanged();
     void toastChanged();
     void conflictChanged();
@@ -212,7 +214,7 @@ private:
     QJsonObject buildOrigin(const QStringList &targetIds) const;
     void showToast(const QString &message, bool isError = false);
     void recomputeDerived();
-    bool taskMatchesFilters(const QVariantMap &task, const QString &query, const QString &projectId,
+    bool taskMatchesFilters(const QVariantMap &task, const QString &needle, const QString &projectId,
                             const QString &assigneeKey, const QStringList &priorityIds,
                             const QStringList &labels) const;
     QString findColumnId(const QString &idOrFormer) const;

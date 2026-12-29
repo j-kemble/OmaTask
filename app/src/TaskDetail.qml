@@ -19,10 +19,6 @@ Rectangle {
     }
     readonly property bool isDone: Boolean(task.completedAt)
     readonly property bool isArchived: Boolean(task.archivedAt)
-    readonly property var openBlockers: {
-        const _rev = backend.revision
-        return backend.openBlockersForTask(task.id || "")
-    }
     readonly property var blocksList: {
         const _rev = backend.revision
         return backend.blocksForTask(task.id || "")
@@ -530,14 +526,17 @@ Rectangle {
 
                             Menu {
                                 id: blockerMenu
+                                objectName: "blockerMenu"
                                 Material.roundedScale: theme.radius
                                 Instantiator {
+                                    // Only while the menu is open: the candidates scan every task.
                                     model: {
                                         const _rev = backend.revision
-                                        return backend.blockerCandidatesForTask(detailRoot.task.id || "")
+                                        return blockerMenu.visible ? backend.blockerCandidatesForTask(detailRoot.task.id || "") : []
                                     }
                                     delegate: SafeMenuItem {
                                         required property var modelData
+                                        objectName: "blockerOption_" + modelData.id
                                         readonly property bool active: (detailRoot.task.blockedBy || []).indexOf(modelData.id) !== -1
                                         text: modelData.id + " " + modelData.title
                                         checkable: true

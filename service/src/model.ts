@@ -64,25 +64,23 @@ export const TERMINAL_AGENT_PREFIX = "terminal:";
 export const projectSchema = z.object({ id: z.string(), name: z.string() });
 export type TaskProject = z.infer<typeof projectSchema>;
 
-export const checklistItemSchema = z.object({
+const checklistItemSchema = z.object({
   id: z.string(),
   text: z.string(),
   done: z.boolean(),
 });
-export type ChecklistItem = z.infer<typeof checklistItemSchema>;
 
-export const commentSchema = z.object({
+const commentSchema = z.object({
   id: z.string(),
   author: actorSchema,
   body: z.string(),
   at: z.string(),
 });
-export type Comment = z.infer<typeof commentSchema>;
 
-export const activitySchema = z.object({ at: z.string(), actor: actorSchema, text: z.string() });
+const activitySchema = z.object({ at: z.string(), actor: actorSchema, text: z.string() });
 export type Activity = z.infer<typeof activitySchema>;
 
-export const columnSchema = z.object({
+const columnSchema = z.object({
   /** Made from the name, and replaced when the column is renamed. */
   id: z.string(),
   /** Earlier IDs. They still lead here, for whoever read the board before a rename. */
@@ -96,7 +94,7 @@ export const columnSchema = z.object({
 });
 export type Column = z.infer<typeof columnSchema>;
 
-export const prioritySchema = z.object({
+const prioritySchema = z.object({
   /** Made from the name, and replaced when the priority is renamed. */
   id: z.string(),
   formerIds: z.array(z.string()).default([]),
@@ -105,7 +103,7 @@ export const prioritySchema = z.object({
 });
 export type Priority = z.infer<typeof prioritySchema>;
 
-export const boardProjectSchema = projectSchema.extend({
+const boardProjectSchema = projectSchema.extend({
   /** Absolute folder. Tasks created from a terminal inside it get this project. */
   path: z.string().nullable().default(null),
 });
@@ -114,7 +112,7 @@ export type BoardProject = z.infer<typeof boardProjectSchema>;
 /** In place of a priority ID on a task that has none. */
 export const NO_PRIORITY = "none";
 
-export const taskSchema = z.object({
+const taskSchema = z.object({
   /** Short, stable, human-readable: "T-12". */
   id: z.string(),
   title: z.string(),
@@ -143,7 +141,7 @@ export const taskSchema = z.object({
 });
 export type Task = z.infer<typeof taskSchema>;
 
-export const noteSchema = z.object({
+const noteSchema = z.object({
   /** Short, stable, human-readable: "N-3". */
   id: z.string(),
   /** Kept as typed, and may be empty. */
@@ -163,7 +161,14 @@ export function noteLabel(note: Pick<Note, "title" | "body">): string {
   return line.slice(0, LIMITS.noteTitle) || "Untitled note";
 }
 
-export const appliedSchema = z.array(z.object({ id: z.string(), revision: z.number() }));
+export const appliedSchema = z.array(z.object({
+  id: z.string(),
+  revision: z.number(),
+  taskIds: z.array(z.string()).optional(),
+  columnId: z.string().optional(),
+  noteId: z.string().optional(),
+  projectId: z.string().optional(),
+}));
 
 function defaultPriorities(): Priority[] {
   const priority = (id: string, name: string, tone: Tone) => ({ id, formerIds: [], name, tone });
@@ -238,12 +243,21 @@ export function createDefaultBoard(): Board {
   };
 }
 
-/** Unarchived tasks that block `task` and are not completed. */
-export function openBlockers(board: Pick<Board, "tasks">, task: Pick<Task, "blockedBy">): Task[] {
+/** Positions of open tasks in board order. Reuse the index when formatting multiple tasks. */
+export function openTaskOrder(board: Pick<Board, "tasks">): Map<string, number> {
+  const order = new Map<string, number>();
+  for (const [index, task] of board.tasks.entries()) {
+    if (!task.archivedAt && !task.completedAt) order.set(task.id, index);
+  }
+  return order;
+}
+
+/** IDs of open blockers in board order. */
+export function openBlockerIds(order: ReadonlyMap<string, number>, task: Pick<Task, "blockedBy">): string[] {
   if (task.blockedBy.length === 0) return [];
-  return board.tasks.filter(
-    (other) => task.blockedBy.includes(other.id) && !other.completedAt && !other.archivedAt,
-  );
+  return [...new Set(task.blockedBy)]
+    .filter((id) => order.has(id))
+    .sort((a, b) => order.get(a)! - order.get(b)!);
 }
 
 /** The item with this ID now, or the one that had it before a rename. */

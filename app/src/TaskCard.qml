@@ -5,10 +5,10 @@ import QtQuick.Layouts
 
 Rectangle {
     id: card
+    objectName: "taskCard_" + task.id
 
     required property var task
     required property var hostWindow
-    property bool draggable: true
     property bool isBeingDragged: hostWindow && hostWindow.dragTask && hostWindow.dragTask.id === task.id
 
     readonly property var priorityObj: {
@@ -55,14 +55,14 @@ Rectangle {
         id: dragArea
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        preventStealing: card.draggable && backend.connected
+        preventStealing: backend.connected
         property real pressX: 0
         property real pressY: 0
         property bool dragging: false
 
         onPressed: function(mouse) {
             if (mouse.button === Qt.RightButton) {
-                cardMenu.popup()
+                card.openMenu()
                 return
             }
             pressX = mouse.x
@@ -71,7 +71,7 @@ Rectangle {
         }
 
         onPositionChanged: function(mouse) {
-            if (!(mouse.buttons & Qt.LeftButton) || !card.draggable || !backend.connected)
+            if (!(mouse.buttons & Qt.LeftButton) || !backend.connected)
                 return
             if (!dragging) {
                 const dx = mouse.x - pressX
@@ -167,8 +167,8 @@ Rectangle {
                 implicitHeight: 22
                 padding: 0
                 focusPolicy: Qt.NoFocus
-                opacity: cardHover.hovered || cardMenu.opened ? 1.0 : 0.4
-                onClicked: cardMenu.popup()
+                opacity: cardHover.hovered || card.menuOpen ? 1.0 : 0.4
+                onClicked: card.openMenu()
             }
         }
 
@@ -271,55 +271,72 @@ Rectangle {
         }
     }
 
-    Menu {
-        id: cardMenu
-        Material.roundedScale: theme.radius
+    // Built on the first click or right click: a menu per card, each with its column submenu, costs far
+    // more than the card and was rebuilt with it on every board change.
+    readonly property bool menuOpen: cardMenuLoader.item !== null && cardMenuLoader.item.opened
 
-        MenuItem {
-            text: qsTr("Open details")
-            onTriggered: hostWindow.openTask(card.task.id)
-        }
-        MenuItem {
-            text: card.isDone ? qsTr("Reopen") : qsTr("Mark done")
-            enabled: backend.connected && backend.canToggleDone(card.task.id)
-            onTriggered: backend.toggleTaskDone(card.task.id)
-        }
-        MenuSeparator {}
-        MenuItem {
-            text: qsTr("Move to top")
-            enabled: backend.connected
-            onTriggered: backend.moveTask(card.task.id, card.task.columnId, "top")
-        }
-        MenuItem {
-            text: qsTr("Move to bottom")
-            enabled: backend.connected
-            onTriggered: backend.moveTask(card.task.id, card.task.columnId, "bottom")
-        }
-        Menu {
-            id: moveColSubMenu
-            title: qsTr("Move to column")
-            enabled: backend.connected
-            Instantiator {
-                model: backend.columns
-                delegate: SafeMenuItem {
-                    required property var modelData
-                    text: modelData.name
-                    enabled: modelData.id !== card.task.columnId
-                    onTriggered: backend.moveTask(card.task.id, modelData.id, modelData.done ? "top" : "bottom")
+    function openMenu() {
+        cardMenuLoader.active = true
+        if (cardMenuLoader.item)
+            cardMenuLoader.item.popup()
+    }
+
+    Loader {
+        id: cardMenuLoader
+        objectName: "taskCardMenuLoader"
+        active: false
+        sourceComponent: Component {
+            Menu {
+                Material.roundedScale: theme.radius
+
+                MenuItem {
+                    text: qsTr("Open details")
+                    onTriggered: card.hostWindow.openTask(card.task.id)
                 }
-                onObjectAdded: (index, object) => moveColSubMenu.insertItem(index, object)
-                onObjectRemoved: (index, object) => moveColSubMenu.removeItem(object)
+                MenuItem {
+                    text: card.isDone ? qsTr("Reopen") : qsTr("Mark done")
+                    enabled: backend.connected && backend.canToggleDone(card.task.id)
+                    onTriggered: backend.toggleTaskDone(card.task.id)
+                }
+                MenuSeparator {}
+                MenuItem {
+                    objectName: "moveTaskToTop"
+                    text: qsTr("Move to top")
+                    enabled: backend.connected
+                    onTriggered: backend.moveTask(card.task.id, card.task.columnId, "top")
+                }
+                MenuItem {
+                    text: qsTr("Move to bottom")
+                    enabled: backend.connected
+                    onTriggered: backend.moveTask(card.task.id, card.task.columnId, "bottom")
+                }
+                Menu {
+                    id: moveColSubMenu
+                    title: qsTr("Move to column")
+                    enabled: backend.connected
+                    Instantiator {
+                        model: backend.columns
+                        delegate: SafeMenuItem {
+                            required property var modelData
+                            text: modelData.name
+                            enabled: modelData.id !== card.task.columnId
+                            onTriggered: backend.moveTask(card.task.id, modelData.id, modelData.done ? "top" : "bottom")
+                        }
+                        onObjectAdded: (index, object) => moveColSubMenu.insertItem(index, object)
+                        onObjectRemoved: (index, object) => moveColSubMenu.removeItem(object)
+                    }
+                }
+                MenuSeparator {}
+                MenuItem {
+                    text: qsTr("Copy ID")
+                    onTriggered: backend.copyToClipboard(card.task.id)
+                }
+                MenuItem {
+                    text: qsTr("Archive")
+                    enabled: backend.connected
+                    onTriggered: backend.archiveTasks([card.task.id])
+                }
             }
-        }
-        MenuSeparator {}
-        MenuItem {
-            text: qsTr("Copy ID")
-            onTriggered: backend.copyToClipboard(card.task.id)
-        }
-        MenuItem {
-            text: qsTr("Archive")
-            enabled: backend.connected
-            onTriggered: backend.archiveTasks([card.task.id])
         }
     }
 }

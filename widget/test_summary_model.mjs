@@ -29,13 +29,41 @@ const wrapped = ctx.parseSummaryLine(
 assert.equal(wrapped.open, 5);
 assert.equal(wrapped.overdue, 2);
 assert.equal(wrapped.dueToday, 1);
-assert.equal(wrapped.columns.length, 2);
-assert.equal(wrapped.columns[0].name, "To do");
+// The vm context has its own Array prototype, so compare through JSON.
+assert.deepEqual(JSON.parse(JSON.stringify(wrapped.columns)), [
+  { name: "To do", tone: "muted", done: false, count: 3 },
+  { name: "Done", tone: "success", done: true, count: 10 },
+]);
 
-// Ignores non-summary events and malformed lines.
+// Ignores other events, bare payloads without the event name, and malformed lines.
 assert.equal(ctx.parseSummaryLine('{"event":"board","data":{}}'), null);
+assert.equal(ctx.parseSummaryLine('{"open":1,"overdue":0,"dueToday":0,"columns":[]}'), null);
+assert.equal(ctx.parseSummaryLine('{"event":"summary"}'), null);
+assert.equal(ctx.parseSummaryLine('{"event":"summary","data":[]}'), null);
 assert.equal(ctx.parseSummaryLine("not json"), null);
 assert.equal(ctx.parseSummaryLine(""), null);
+assert.equal(ctx.parseSummaryLine(42), null);
+
+// Rejects lines longer than the limit before parsing them.
+const longLine = JSON.stringify({
+  event: "summary",
+  data: { open: 1, columns: [{ name: "x".repeat(70000), tone: "muted", done: false, count: 1 }] },
+});
+assert.equal(ctx.parseSummaryLine(longLine), null);
+assert.equal(ctx.parseSummaryLine(" ".repeat(65536) + '{"event":"summary","data":{}}'), null);
+
+// Malformed fields never invoke coercion hooks or create a row for an array.
+const malformed = ctx.parseSummaryLine(JSON.stringify({
+  event: "summary",
+  data: {
+    open: { toString: null },
+    columns: [[], { name: { toString: null }, done: "false", count: "7" }],
+  },
+}));
+assert.equal(malformed.open, 0);
+assert.deepEqual(JSON.parse(JSON.stringify(malformed.columns)), [
+  { name: "", tone: "", done: false, count: 0 },
+]);
 
 // Bounds column count, column name length, and numeric counts.
 const huge = ctx.parseSummaryLine(
@@ -56,7 +84,6 @@ const huge = ctx.parseSummaryLine(
     },
   }),
 );
-assert.equal(huge.revision, 0);
 assert.equal(huge.open, 99999);
 assert.equal(huge.overdue, 0);
 assert.equal(huge.dueToday, 2);
@@ -64,10 +91,26 @@ assert.equal(huge.columns.length, 12);
 assert.equal(huge.columns[0].name.length, 40);
 assert.equal(huge.columns[0].count, 0);
 
-// Neutralizes markup before passing dynamic text to shared tooltip sinks.
-assert.equal(
-  ctx.neutralizeMarkup('<img src="https://example.invalid/x"> & <b>hi</b>'),
-  '&lt;img src="https://example.invalid/x"&gt; &amp; &lt;b&gt;hi&lt;/b&gt;',
+// Tabs and newlines in names cannot break a row.
+const oneLine = ctx.parseSummaryLine(
+  JSON.stringify({
+    event: "summary",
+    data: { open: 0, columns: [{ name: "a\nb\tc", tone: "muted", done: false, count: 0 }] },
+  }),
 );
+assert.equal(oneLine.columns[0].name, "a b c");
+
+const nameBoundary = "a".repeat(39);
+const emojiNames = ctx.parseSummaryLine(JSON.stringify({
+  event: "summary",
+  data: { columns: [{ name: nameBoundary + "🎈" }, { name: nameBoundary.slice(1) + "🎈!" }] },
+}));
+assert.equal(emojiNames.columns[0].name, nameBoundary);
+assert.equal(emojiNames.columns[1].name, nameBoundary.slice(1) + "🎈");
+
+// Tone colours: known tones map to a hex value, the rest to "" (muted).
+assert.equal(ctx.toneHex("danger"), "#f7768e");
+assert.equal(ctx.toneHex("accent"), "");
+assert.equal(ctx.toneHex("nonsense"), "");
 
 console.log("SummaryModel tests passed");

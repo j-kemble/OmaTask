@@ -12,13 +12,28 @@ BarWidget {
   implicitHeight: button.implicitHeight
 
   property bool serviceOnline: false
-  property bool hasLiveStream: false
   property int openCount: 0
   property int overdueCount: 0
   property int dueTodayCount: 0
-  property var columnSummaries: []
   property bool popupOpen: false
   property int reconnectBackoffMs: 1000
+
+  // One row per board column. Rows are updated in place, so a changed count
+  // repaints one label instead of rebuilding every row's delegate.
+  ListModel {
+    id: columnModel
+  }
+
+  function syncColumns(columns) {
+    for (let i = 0; i < columns.length; i++) {
+      const c = columns[i]
+      const row = { name: c.name, tone: c.tone, done: c.done, taskCount: c.count }
+      if (i < columnModel.count) columnModel.set(i, row)
+      else columnModel.append(row)
+    }
+    if (columnModel.count > columns.length)
+      columnModel.remove(columns.length, columnModel.count - columns.length)
+  }
 
   function close() {
     popupOpen = false
@@ -36,13 +51,12 @@ BarWidget {
   function handleSummaryLine(line) {
     var summary = SummaryModel.parseSummaryLine(line)
     if (!summary) return
-    root.hasLiveStream = true
     root.serviceOnline = true
     root.reconnectBackoffMs = 1000
     root.openCount = summary.open
     root.overdueCount = summary.overdue
     root.dueTodayCount = summary.dueToday
-    root.columnSummaries = summary.columns
+    root.syncColumns(summary.columns)
   }
 
   function toneColor(tone) {
@@ -59,15 +73,17 @@ BarWidget {
     return "\u{F0132} " + openStr
   }
 
+  // Omarchy's plugins/bar/Bar.qml renders WidgetButton tooltips as Text.PlainText.
+  // The tooltip contains only translated UI strings and formatted counts.
   readonly property string barTooltip: {
     if (!root.serviceOnline)
-      return SummaryModel.neutralizeMarkup(strings.t("tooltip.offline"))
+      return strings.t("tooltip.offline")
     var parts = [strings.tn("summary.open", root.openCount).arg(Commons.I18n.formatNumber(root.openCount))]
     if (root.overdueCount > 0)
       parts.push(strings.tn("summary.overdue", root.overdueCount).arg(Commons.I18n.formatNumber(root.overdueCount)))
     if (root.dueTodayCount > 0)
       parts.push(strings.tn("summary.dueToday", root.dueTodayCount).arg(Commons.I18n.formatNumber(root.dueTodayCount)))
-    return SummaryModel.neutralizeMarkup(parts.join(" · "))
+    return parts.join(" · ")
   }
 
   Commons.Translations {
@@ -94,10 +110,7 @@ BarWidget {
     }
     onExited: function() {
       if (root.destroying) return
-      if (root.hasLiveStream) {
-        root.serviceOnline = false
-        root.hasLiveStream = false
-      }
+      root.serviceOnline = false
       reconnectTimer.interval = root.reconnectBackoffMs
       root.reconnectBackoffMs = Math.min(15000, root.reconnectBackoffMs * 2)
       reconnectTimer.restart()
@@ -210,14 +223,17 @@ BarWidget {
 
       // Column breakdown
       Column {
-        visible: root.serviceOnline && root.columnSummaries.length > 0
+        visible: root.serviceOnline && columnModel.count > 0
         width: parent.width
         spacing: Style.space(4)
 
         Repeater {
-          model: root.columnSummaries
+          model: columnModel
           delegate: Row {
-            required property var modelData
+            required property string name
+            required property string tone
+            required property bool done
+            required property int taskCount
             width: parent ? parent.width : 0
             spacing: Style.space(8)
 
@@ -225,14 +241,14 @@ BarWidget {
               width: Style.space(8)
               height: Style.space(8)
               radius: Style.space(4)
-              color: root.toneColor(modelData.tone || "muted")
+              color: root.toneColor(tone)
               anchors.verticalCenter: parent.verticalCenter
             }
 
             Text {
               textFormat: Text.PlainText
-              text: String(modelData.name || "")
-              color: modelData.done ? Commons.Color.muted : Commons.Color.popups.text
+              text: name
+              color: done ? Commons.Color.muted : Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.body
               width: Math.max(0, parent.width - Style.space(8) - colCountText.implicitWidth - parent.spacing * 2)
@@ -243,7 +259,7 @@ BarWidget {
             Text {
               id: colCountText
               textFormat: Text.PlainText
-              text: Commons.I18n.formatNumber(Number(modelData.count || 0))
+              text: Commons.I18n.formatNumber(taskCount)
               color: Commons.Color.muted
               font.family: Style.font.family
               font.pixelSize: Style.font.body

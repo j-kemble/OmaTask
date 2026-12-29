@@ -96,19 +96,91 @@ check "leaves the folder empty" "" "$(ls -A "$dir/folder")"
 home="$dir/home"
 mkdir -p "$home/.config/hypr" "$home/.config/omarchy"
 printf 'mine\n\n%s\n' "$block" > "$home/.config/hypr/bindings.lua"
-printf '{"bar":{"layout":{"right":["clock",{"id":"omatask.bar"}]}}}\n' > "$home/.config/omarchy/shell.json"
+printf '{"bar":{"layout":{"right":["clock",{"id":"omatask.bar"},{}],"left":["omatask.bar"]}}}\n' > "$home/.config/omarchy/shell.json"
 chmod 600 "$home/.config/omarchy/shell.json"
 env -i PATH=/usr/bin HOME="$home" bash "$app_dir/uninstall" >/dev/null
 check "uninstall exits with 0" 0 $?
 check "uninstall removes the binding" $'mine\nx' "$(content "$home/.config/hypr/bindings.lua")"
 if command -v jq >/dev/null; then
-  check "uninstall removes the widget" '["clock"]' "$(jq -c .bar.layout.right "$home/.config/omarchy/shell.json")"
+  check "uninstall removes only the widget entries" '{"right":["clock",{}],"left":[]}' "$(jq -c .bar.layout "$home/.config/omarchy/shell.json")"
+  inode="$(stat -c %i "$home/.config/omarchy/shell.json")"
+  env -i PATH=/usr/bin HOME="$home" bash "$app_dir/uninstall" >/dev/null
+  check "uninstall leaves the layout file alone once removed" "$inode" "$(stat -c %i "$home/.config/omarchy/shell.json")"
 fi
 check "uninstall keeps the mode" 600 "$(stat -c %a "$home/.config/omarchy/shell.json")"
 printf 'mine\n%s\nalso mine\n' "$begin" > "$home/.config/hypr/bindings.lua"
 env -i PATH=/usr/bin HOME="$home" bash "$app_dir/uninstall" >/dev/null 2>&1
 check "uninstall goes on when it leaves the bindings" 0 $?
 check "uninstall leaves odd bindings" $'mine\n'"$begin"$'\nalso mine\nx' "$(content "$home/.config/hypr/bindings.lua")"
+
+if command -v jq >/dev/null; then
+  fake="$dir/fake"
+  mkdir "$fake"
+  printf '#!/bin/sh\nexit 0\n' > "$fake/cmake"
+  cat > "$fake/omarchy" <<'SH'
+#!/bin/sh
+case "$1 $2" in
+  "plugin validate") exit 0 ;;
+  "bar put")
+    printf 'put\n' >> "$HOME/omarchy.log"
+    if [ -n "$RETRY_PUT" ]; then
+      if [ ! -e "$HOME/put-attempted" ]; then
+        : > "$HOME/put-attempted"
+        exit 1
+      fi
+      printf '{"bar":{"layout":{"right":["omatask.bar"]}}}\n' > "$HOME/.config/omarchy/shell.json"
+    fi
+    ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$fake/cmake" "$fake/omarchy"
+  install_widget() {
+    env -i PATH="$fake:/usr/bin" HOME="$home" OMATASK_SKIP_BINDING=1 "$@" /usr/bin/bash "$app_dir/install" > /dev/null 2> "$dir/install.err"
+  }
+  shell_json="$home/.config/omarchy/shell.json"
+  printf '{"plugins":{"omatask.bar":{"enabled":true}},"bar":{"layout":{"right":[]}}}\n' > "$shell_json"
+  install_widget
+  check "install with an absent shell exits with 0" 0 $?
+  check "settings alone do not count as a bar entry, and absent shell is tried once" $'put\nx' "$(content "$home/omarchy.log")"
+  check "install explains how to place the widget" 1 "$(grep -c 'omarchy bar put omatask.bar' "$dir/install.err")"
+
+  printf '{"bar":{"layout":{"left":[{"id":"omatask.bar"}]}}}\n' > "$shell_json"
+  widget_file="$home/.config/omarchy/plugins/omatask.bar/BarWidget.qml"
+  touch -t 202001010000 "$widget_file"
+  modified="$(stat -c %Y "$widget_file")"
+  install_widget
+  check "update keeps the widget in place" $'put\nx' "$(content "$home/omarchy.log")"
+  check "update reports no placement error" '' "$(cat "$dir/install.err")"
+  check "update does not rewrite unchanged widget files" "$modified" "$(stat -c %Y "$widget_file")"
+
+  printf '{"bar":{"layout":{"left":["omatask.bar"]}}}\n' > "$shell_json"
+  install_widget
+  check "update recognizes string-form widgets" $'put\nx' "$(content "$home/omarchy.log")"
+
+  printf '{"bar":{"layout":{"right":[]}}}\n' > "$shell_json"
+  : > "$home/omarchy.log"
+  install_widget RETRY_PUT=1
+  check "install retries once the widget is discovered" $'put\nput\nx' "$(content "$home/omarchy.log")"
+  check "successful retry reports no placement error" '' "$(cat "$dir/install.err")"
+
+  # Give the installer the tools it needs without adding jq to PATH.
+  for tool in bash dirname nproc mkdir cmp cp; do ln -s "/usr/bin/$tool" "$fake/$tool"; done
+  install_widget PATH="$fake"
+  check "install without jq succeeds" 0 $?
+  check "successful put without jq reports no placement error" '' "$(cat "$dir/install.err")"
+
+  printf 'mine\n' > "$home/.config/hypr/bindings.lua"
+  env -i PATH="$fake:/usr/bin" HOME="$home" OMATASK_SKIP_BAR_PUT=1 PREFIX='/opt/Oma "Task"' bash "$app_dir/install" >/dev/null
+  check "binding preserves spaces and quotes in the prefix" \
+    "o.rebind(\"SUPER + SHIFT + K\", \"OmaTask\", \"'/opt/Oma \\\"Task\\\"/bin/omatask-app' toggle\")" \
+    "$(grep '^o.rebind' "$home/.config/hypr/bindings.lua")"
+
+  env -i PATH="$fake:/usr/bin" HOME="$home" OMATASK_SKIP_BAR_PUT=1 PREFIX=$'/opt/Oma\'s \\tasks\nnew\rline' bash "$app_dir/install" >/dev/null
+  check "binding escapes single quotes, backslashes and line breaks in the prefix" \
+    "o.rebind(\"SUPER + SHIFT + K\", \"OmaTask\", \"'/opt/Oma'\\\\''s \\\\tasks\\nnew\\rline/bin/omatask-app' toggle\")" \
+    "$(grep '^o.rebind' "$home/.config/hypr/bindings.lua")"
+fi
 
 check "leaves no temporary files" "" "$(find "$dir" -name '.*.??????' -type f)"
 ((failures == 0)) && echo "All config checks passed"
